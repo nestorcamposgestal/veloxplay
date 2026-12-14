@@ -1833,6 +1833,24 @@ DialogView {
 
                         Label {
                             Layout.alignment: Qt.AlignRight
+                            text: qsTr("Wi-Fi Streaming Mode During Stream")
+                            visible: Qt.platform.os === "windows"
+                        }
+
+                        C.CheckBox {
+                            visible: Qt.platform.os === "windows"
+                            checked: Chiaki.settings.wifiStreamingMode
+                            onClicked: Chiaki.settings.wifiStreamingMode = checked
+                        }
+
+                        Label {
+                            Layout.alignment: Qt.AlignRight
+                            text: qsTr("(Checked)")
+                            visible: Qt.platform.os === "windows"
+                        }
+
+                        Label {
+                            Layout.alignment: Qt.AlignRight
                             text: qsTr("Show Stream Stats During Gameplay")
                         }
 

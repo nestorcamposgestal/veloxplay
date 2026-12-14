@@ -1,5 +1,6 @@
 #include "qmlbackend.h"
 #include "threadpriority.h"
+#include "wifistreaming.h"
 #include "qmlsettings.h"
 #include "qmlmainwindow.h"
 #include "streamsession.h"
@@ -298,6 +299,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     qmlRegisterUncreatableType<StreamSession>(uri, 1, 0, "ChiakiSession", {});
 
     ThreadPriority::Install();
+    WifiStreamingMode::RestoreAfterUncleanExit(settings);
 
     QObject *frame_obj = new QObject();
     frame_thread = new QThread(frame_obj);

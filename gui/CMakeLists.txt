@@ -56,6 +56,8 @@ set(SOURCE_FILES
 	src/systemdinhibit.cpp
 	include/threadpriority.h
 	src/threadpriority.cpp
+	include/wifistreaming.h
+	src/wifistreaming.cpp
 	)
 set(RESOURCE_FILES "")
 
@@ -144,7 +146,7 @@ if(APPLE)
 	target_link_libraries(chiaki "-framework AVFoundation" "-framework IOKit")
 endif()
 if(WIN32)
-	target_link_libraries(chiaki avrt)
+	target_link_libraries(chiaki avrt wlanapi iphlpapi ws2_32)
 endif()
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")

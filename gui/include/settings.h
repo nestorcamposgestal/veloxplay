@@ -262,6 +262,19 @@ class Settings : public QObject
 		void SetLogSanitize(bool enabled)      { settings.setValue("settings/log_sanitize", enabled); }
 		bool GetVSyncEnabled() const           { return settings.value("settings/vsync", false).toBool(); }
 		void SetVSyncEnabled(bool enabled)     { settings.setValue("settings/vsync", enabled); }
+
+		bool GetWifiStreamingMode() const       { return settings.value("settings/wifi_streaming_mode", true).toBool(); }
+		void SetWifiStreamingMode(bool enabled) { settings.setValue("settings/wifi_streaming_mode", enabled); }
+		// Interface whose Wi-Fi streaming mode a session applied and has not restored yet
+		QString GetWifiStreamingPendingRestore() const { return settings.value("settings/wifi_streaming_pending_restore").toString(); }
+		void SetWifiStreamingPendingRestore(const QString &interface_id)
+		{
+			if(interface_id.isEmpty())
+				settings.remove("settings/wifi_streaming_pending_restore");
+			else
+				settings.setValue("settings/wifi_streaming_pending_restore", interface_id);
+			settings.sync();
+		}
 		uint32_t GetLogLevelMask();
 
 		bool GetHideCursor() const				{ return settings.value("settings/hide_cursor", true).toBool(); }

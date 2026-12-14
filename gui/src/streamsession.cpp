@@ -325,6 +325,7 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	this->noise_suppress_level = settings->GetNoiseSuppressLevel();
 	this->echo_suppress_level = settings->GetEchoSuppressLevel();
 #endif
+	this->wifi_streaming_mode = settings->GetWifiStreamingMode();
 	this->psn_token = settings->GetPsnAuthToken();
 	this->psn_account_id = settings->GetPsnAccountId();
 	this->duid = std::move(duid);
@@ -465,6 +466,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	mouse_touch_enabled = connect_info.mouse_touch_enabled;
 	keyboard_controller_enabled = connect_info.keyboard_controller_enabled;
 	host = connect_info.host;
+	if(connect_info.wifi_streaming_mode && connect_info.settings)
+		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
 	QByteArray host_str = connect_info.host.toUtf8();
 
 	ChiakiConnectInfo chiaki_connect_info = {};
@@ -733,6 +736,10 @@ StreamSession::~StreamSession()
 	StopSdeckHaptics();
 #endif
 
+	// Before the log closes, so that the result reaches the session log
+	if(wifi_streaming)
+		wifi_streaming->Restore();
+
 	// Prepare log for shutdown BEFORE joining session threads
 	// This prevents crashes from log callbacks during shutdown
 	log.PrepareShutdown();
@@ -824,6 +831,8 @@ void StreamSession::Start()
 	if(!connect_timer.isValid())
 		connect_timer.start();
 	ThreadPriority::LogSummary();
+	if(wifi_streaming)
+		wifi_streaming->Apply(host);
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{

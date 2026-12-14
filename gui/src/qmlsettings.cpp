@@ -244,6 +244,17 @@ void QmlSettings::setVSyncEnabled(bool enabled)
     emit vSyncEnabledChanged();
 }
 
+bool QmlSettings::wifiStreamingMode() const
+{
+    return settings->GetWifiStreamingMode();
+}
+
+void QmlSettings::setWifiStreamingMode(bool enabled)
+{
+    settings->SetWifiStreamingMode(enabled);
+    emit wifiStreamingModeChanged();
+}
+
 int QmlSettings::rumbleHapticsIntensity() const
 {
     return static_cast<int>(settings->GetRumbleHapticsIntensity());
@@ -1892,6 +1903,7 @@ void QmlSettings::refreshAllKeys()
     emit logVerboseChanged();
     emit logSanitizeChanged();
     emit vSyncEnabledChanged();
+    emit wifiStreamingModeChanged();
     emit hapticOverrideChanged();
     emit rumbleHapticsIntensityChanged();
     emit buttonsByPositionChanged();
