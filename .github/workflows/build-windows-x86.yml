@@ -59,8 +59,9 @@ jobs:
       - name: Setup Qt
         uses: jurplel/install-qt-action@v4
         with:
-          # 6.12.1 changed the layout of the Qt repository and aqtinstall 3.3 cannot find it yet
-          version: "6.12.0"
+          version: "6.12.*"
+          # aqtinstall 3.3.0 no longer finds Qt 6.12 in the Qt repository; same source as build-windows-arm.yml
+          aqtsource: 'git+https://github.com/streetpea/aqtinstall.git@master'
           host: 'windows'
           target: 'desktop'
           modules: 'qtwebengine qtpositioning qtwebchannel qtwebsockets qtserialport'
