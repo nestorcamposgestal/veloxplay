@@ -1,4 +1,5 @@
 #include "qmlbackend.h"
+#include "threadpriority.h"
 #include "qmlsettings.h"
 #include "qmlmainwindow.h"
 #include "streamsession.h"
@@ -296,9 +297,13 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     qmlRegisterUncreatableType<QmlSettings>(uri, 1, 0, "ChiakiSettings", {});
     qmlRegisterUncreatableType<StreamSession>(uri, 1, 0, "ChiakiSession", {});
 
+    ThreadPriority::Install();
+
     QObject *frame_obj = new QObject();
     frame_thread = new QThread(frame_obj);
     frame_thread->setObjectName("frame");
+    // Pulls decoded frames from FFmpeg and hands them to the renderer
+    ThreadPriority::AttachToQThread(frame_thread, "frame");
     frame_thread->start();
     frame_obj->moveToThread(frame_thread);
 

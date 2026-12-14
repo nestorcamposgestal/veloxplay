@@ -4,6 +4,7 @@
 #include "chiaki/log.h"
 #include "chiaki/time.h"
 #include "streamsession.h"
+#include "threadpriority.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -5150,6 +5151,7 @@ renderer_backend_ready:
 
     vulkan_deferred_swap_enabled = settings->GetVulkanDeferredSwap();
     deferred_swap_thread = new DeferredSwapThread(this);
+    ThreadPriority::AttachToQThread(deferred_swap_thread, "present");
     deferred_swap_thread->start(QThread::HighPriority);
 
     qml_engine = new QQmlEngine(this);
@@ -5287,6 +5289,7 @@ renderer_backend_ready:
     } else {
         render_thread = new QThread;
         render_thread->setObjectName("render");
+        ThreadPriority::AttachToQThread(render_thread, "render");
         render_thread->start();
         owns_render_thread = true;
 
