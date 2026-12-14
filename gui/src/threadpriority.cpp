@@ -5,6 +5,8 @@
 
 #include <chiaki/thread.h>
 
+#include <QMap>
+#include <QMutex>
 #include <QThread>
 
 #if defined(Q_OS_WIN)
@@ -32,6 +34,15 @@ struct RaisedThread
 
 // Plain data so it needs no destructor at thread exit
 thread_local RaisedThread raised_thread = {};
+
+QMutex status_mutex;
+QMap<QString, QString> status_by_thread;
+
+void SetStatus(const char *name, const QString &status)
+{
+	QMutexLocker locker(&status_mutex);
+	status_by_thread[QString::fromLatin1(name)] = status;
+}
 
 void AffinityCb(ChiakiThreadName name, void *)
 {
@@ -71,8 +82,10 @@ void ThreadPriority::RaiseCurrentThread(const char *name)
 	HANDLE handle = AvSetMmThreadCharacteristicsW(L"Games", &task_index);
 	if(!handle)
 	{
+		const DWORD error = GetLastError();
 		qCWarning(chiakiGui).nospace() << "[thread-priority] thread=" << name
-			<< " mmcss=Games result=failed error=" << GetLastError();
+			<< " mmcss=Games result=failed error=" << error;
+		SetStatus(name, QStringLiteral("mmcss_failed(%1)").arg(error));
 		return;
 	}
 	raised_thread.mmcss_handle = handle;
@@ -80,6 +93,7 @@ void ThreadPriority::RaiseCurrentThread(const char *name)
 	raised_thread.raised = true;
 	qCInfo(chiakiGui).nospace() << "[thread-priority] thread=" << name
 		<< " mmcss=Games result=ok task_index=" << task_index;
+	SetStatus(name, QStringLiteral("mmcss_games"));
 #elif defined(Q_OS_MACOS)
 	qos_class_t previous_qos = QOS_CLASS_UNSPECIFIED;
 	int previous_relative_priority = 0;
@@ -89,6 +103,7 @@ void ThreadPriority::RaiseCurrentThread(const char *name)
 	{
 		qCWarning(chiakiGui).nospace() << "[thread-priority] thread=" << name
 			<< " qos=user_interactive result=failed error=" << strerror(r);
+		SetStatus(name, QStringLiteral("qos_failed(%1)").arg(r));
 		return;
 	}
 	raised_thread.previous_qos = previous_qos;
@@ -97,6 +112,7 @@ void ThreadPriority::RaiseCurrentThread(const char *name)
 	raised_thread.raised = true;
 	qCInfo(chiakiGui).nospace() << "[thread-priority] thread=" << name
 		<< " qos=user_interactive result=ok previous_qos=0x" << Qt::hex << static_cast<unsigned int>(previous_qos);
+	SetStatus(name, QStringLiteral("qos_user_interactive"));
 #else
 	Q_UNUSED(name);
 #endif
@@ -130,7 +146,23 @@ void ThreadPriority::RevertCurrentThread()
 		qCWarning(chiakiGui).nospace() << "[thread-priority] thread=" << raised_thread.name
 			<< " qos=revert_failed error=" << strerror(r);
 #endif
+	SetStatus(raised_thread.name, QStringLiteral("reverted"));
 	raised_thread.name = nullptr;
+}
+
+void ThreadPriority::LogSummary()
+{
+	QString summary;
+	{
+		QMutexLocker locker(&status_mutex);
+		for(auto it = status_by_thread.constBegin(); it != status_by_thread.constEnd(); ++it)
+			summary += QStringLiteral(" %1=%2").arg(it.key(), it.value());
+	}
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+	qCInfo(chiakiGui).nospace() << "[thread-priority] summary" << (summary.isEmpty() ? QStringLiteral(" none") : summary);
+#else
+	qCInfo(chiakiGui).nospace() << "[thread-priority] summary unsupported_platform";
+#endif
 }
 
 void ThreadPriority::AttachToQThread(QThread *thread, const char *name)

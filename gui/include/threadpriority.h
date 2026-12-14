@@ -27,6 +27,10 @@ namespace ThreadPriority
 	/// Raise a QThread from inside it when it starts and revert when it finishes.
 	/// Call before QThread::start().
 	void AttachToQThread(QThread *thread, const char *name);
+
+	/// Log the current state of every thread raised so far. The app-wide threads start
+	/// before any session log exists, so each session repeats it in its own log.
+	void LogSummary();
 }
 
 #endif // CHIAKI_THREADPRIORITY_H
