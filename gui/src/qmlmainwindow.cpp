@@ -5016,6 +5016,8 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         GET_PROC(vkGetPhysicalDeviceQueueFamilyProperties)
         GET_PROC(vkGetPhysicalDeviceProperties2)
 #undef GET_PROC
+        vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(
+            placebo_vk_inst->get_proc_addr(placebo_vk_inst->instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
 
         const char *opt_dev_extensions[] = {
             VK_KHR_VIDEO_QUEUE_EXTENSION_NAME,
@@ -6021,30 +6023,56 @@ void QmlMainWindow::createSwapchain()
     surface_create_failure_first_us = 0;
 
     const int swapchain_depth = 1;
+    const bool vsync_enabled = settings->GetVSyncEnabled();
+    // With vsync, MAILBOX shows the newest finished frame at the next refresh without
+    // tearing and without making the renderer wait for a free image, so it has less
+    // latency than FIFO. Only ask for it when the surface lists it.
+    bool present_modes_known = false;
+    bool mailbox_supported = false;
+    if (vsync_enabled && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
+        uint32_t mode_count = 0;
+        VkResult modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, nullptr);
+        if (modes_result == VK_SUCCESS && mode_count > 0) {
+            std::vector<VkPresentModeKHR> modes(mode_count);
+            modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, modes.data());
+            if (modes_result == VK_SUCCESS || modes_result == VK_INCOMPLETE) {
+                present_modes_known = true;
+                modes.resize(mode_count);
+                mailbox_supported = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end();
+            }
+        }
+    }
+    const VkPresentModeKHR requested_mode = !vsync_enabled ? VK_PRESENT_MODE_IMMEDIATE_KHR
+        : mailbox_supported ? VK_PRESENT_MODE_MAILBOX_KHR
+        : VK_PRESENT_MODE_FIFO_KHR;
+    auto presentModeName = [](VkPresentModeKHR mode) -> const char * {
+        switch (mode) {
+        case VK_PRESENT_MODE_FIFO_KHR: return "FIFO";
+        case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
+        case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
+        case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
+        default: return "OTHER";
+        }
+    };
     struct pl_vulkan_swapchain_params swapchain_params = {
         .surface = surface,
-        // Prefer MAILBOX for vsync (lower) latency when supported).
-        .present_mode = settings->GetVSyncEnabled() ? VK_PRESENT_MODE_FIFO_KHR
-                                                    : VK_PRESENT_MODE_IMMEDIATE_KHR,
+        .present_mode = requested_mode,
         .swapchain_depth = swapchain_depth,
     };
     placebo_swapchain = pl_vulkan_create_swapchain(placebo_vulkan, &swapchain_params);
     present_vsync_enabled = swapchain_params.present_mode != VK_PRESENT_MODE_IMMEDIATE_KHR;
-    if (!placebo_swapchain && !settings->GetVSyncEnabled()) {
-        qCWarning(chiakiGui) << "Immediate present mode unsupported, falling back to FIFO VSync";
+    if (!placebo_swapchain && swapchain_params.present_mode != VK_PRESENT_MODE_FIFO_KHR) {
+        qCWarning(chiakiGui) << presentModeName(swapchain_params.present_mode) << "present mode failed, falling back to FIFO VSync";
         swapchain_params.present_mode = VK_PRESENT_MODE_FIFO_KHR;
         swapchain_params.swapchain_depth = 1;
         placebo_swapchain = pl_vulkan_create_swapchain(placebo_vulkan, &swapchain_params);
         present_vsync_enabled = true;
     }
     qCInfo(chiakiGui).nospace()
-        << "[present] swapchain_create vsync_setting=" << (settings->GetVSyncEnabled() ? 1 : 0)
-        << " requested_mode=" << (settings->GetVSyncEnabled() ? "FIFO" : "IMMEDIATE")
-        << " selected_mode="
-        << (swapchain_params.present_mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO"
-            : swapchain_params.present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE"
-            : swapchain_params.present_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX"
-            : "OTHER")
+        << "[present] swapchain_create vsync_setting=" << (vsync_enabled ? 1 : 0)
+        << " requested_mode=" << presentModeName(requested_mode)
+        << " selected_mode=" << presentModeName(swapchain_params.present_mode)
+        << " mailbox_supported=" << (present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown")
         << " swapchain_depth=" << swapchain_depth
         << " present_vsync_enabled=" << (present_vsync_enabled ? 1 : 0)
         << " created=" << (placebo_swapchain ? 1 : 0);

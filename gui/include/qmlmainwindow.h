@@ -477,6 +477,8 @@ private:
         PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR;
 #endif
         PFN_vkDestroySurfaceKHR vkDestroySurfaceKHR;
+        // Optional: without it the vsync path keeps FIFO
+        PFN_vkGetPhysicalDeviceSurfacePresentModesKHR vkGetPhysicalDeviceSurfacePresentModesKHR;
         PFN_vkWaitSemaphores vkWaitSemaphores;
         PFN_vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceQueueFamilyProperties;
         PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2;
