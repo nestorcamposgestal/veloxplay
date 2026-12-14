@@ -106,11 +106,26 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *de
 	decoder->codec_context->pkt_timebase = decoder->synthetic_time_base;
 	decoder->codec_context->time_base = decoder->synthetic_time_base;
 
+	// Output every frame as soon as it is decoded. This also rules out frame threading,
+	// which would hold back one frame per extra thread.
+	decoder->codec_context->flags |= AV_CODEC_FLAG_LOW_DELAY;
+	if(!hw_decoder_name)
+	{
+		// Software decoding: split each frame across threads by slice instead,
+		// which adds no frames of delay.
+		decoder->codec_context->thread_type = FF_THREAD_SLICE;
+		decoder->codec_context->thread_count = 0;
+	}
+
 	if(avcodec_open2(decoder->codec_context, decoder->av_codec, NULL) < 0)
 	{
 		CHIAKI_LOGE(log, "Failed to open codec context");
 		goto error_codec_context;
 	}
+	CHIAKI_LOGI(log, "FFmpeg decoder opened with low delay, %s, %d thread(s)",
+			decoder->codec_context->active_thread_type == FF_THREAD_SLICE ? "slice threads"
+				: decoder->codec_context->active_thread_type == FF_THREAD_FRAME ? "frame threads" : "no threading",
+			decoder->codec_context->thread_count);
 	chiaki_mutex_unlock(&decoder->mutex);
 	return CHIAKI_ERR_SUCCESS;
 error_codec_context:
