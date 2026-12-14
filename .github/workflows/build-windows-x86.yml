@@ -59,7 +59,8 @@ jobs:
       - name: Setup Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.12.*"
+          # 6.12.1 changed the layout of the Qt repository and aqtinstall 3.3 cannot find it yet
+          version: "6.12.0"
           host: 'windows'
           target: 'desktop'
           modules: 'qtwebengine qtpositioning qtwebchannel qtwebsockets qtserialport'
