@@ -4862,6 +4862,12 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         format.setStencilBufferSize(8);
         format.setSwapInterval(settings->GetEffectiveVSyncEnabled() ? 1 : 0);
         present_vsync_enabled = settings->GetEffectiveVSyncEnabled();
+        {
+            QMutexLocker locker(&present_state_mutex);
+            last_present_state = QStringLiteral("backend=opengl profile=%1 swap_interval=%2")
+                .arg(Settings::StreamProfileName(settings->GetStreamProfile()))
+                .arg(present_vsync_enabled ? 1 : 0);
+        }
 #if defined(Q_OS_MACOS)
         // macOS only exposes modern OpenGL as a core profile.
         if (format.majorVersion() < 4) {
@@ -5908,6 +5914,16 @@ QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
     return VideoPreset::HighQuality;
 }
 
+void QmlMainWindow::logPresentState()
+{
+    QString state;
+    {
+        QMutexLocker locker(&present_state_mutex);
+        state = last_present_state;
+    }
+    qCInfo(chiakiGui).noquote() << "[present] current" << (state.isEmpty() ? QStringLiteral("unknown") : state);
+}
+
 void QmlMainWindow::applyStreamProfile()
 {
     const VideoPreset preset = streamProfileVideoPreset();
@@ -6135,17 +6151,24 @@ void QmlMainWindow::createSwapchain()
         placebo_swapchain = pl_vulkan_create_swapchain(placebo_vulkan, &swapchain_params);
         present_vsync_enabled = true;
     }
-    qCInfo(chiakiGui).nospace()
-        << "[present] swapchain_create profile=" << Settings::StreamProfileName(stream_profile)
-        << " vsync=" << (vsync_enabled ? 1 : 0)
-        << " mailbox_allowed=" << (mailbox_allowed ? 1 : 0)
-        << " requested_mode=" << presentModeName(requested_mode)
-        << " selected_mode=" << presentModeName(swapchain_params.present_mode)
-        << " mailbox_supported=" << (present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown")
-        << " hdr10_surface=" << (hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0"))
-        << " swapchain_depth=" << swapchain_depth
-        << " present_vsync_enabled=" << (present_vsync_enabled ? 1 : 0)
-        << " created=" << (placebo_swapchain ? 1 : 0);
+    const QString present_state = QStringLiteral(
+        "backend=vulkan profile=%1 vsync=%2 mailbox_allowed=%3 requested_mode=%4 selected_mode=%5"
+        " mailbox_supported=%6 hdr10_surface=%7 swapchain_depth=%8 present_vsync_enabled=%9 created=%10")
+        .arg(Settings::StreamProfileName(stream_profile))
+        .arg(vsync_enabled ? 1 : 0)
+        .arg(mailbox_allowed ? 1 : 0)
+        .arg(QLatin1String(presentModeName(requested_mode)))
+        .arg(QLatin1String(presentModeName(swapchain_params.present_mode)))
+        .arg(QLatin1String(present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown"))
+        .arg(QLatin1String(hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0")))
+        .arg(swapchain_depth)
+        .arg(present_vsync_enabled ? 1 : 0)
+        .arg(placebo_swapchain ? 1 : 0);
+    {
+        QMutexLocker locker(&present_state_mutex);
+        last_present_state = present_state;
+    }
+    qCInfo(chiakiGui).noquote() << "[present] swapchain_create" << present_state;
     if (!placebo_swapchain) {
         vk_funcs.vkDestroySurfaceKHR(placebo_vk_inst->instance, surface, nullptr);
         surface = VK_NULL_HANDLE;

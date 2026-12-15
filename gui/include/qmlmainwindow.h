@@ -169,6 +169,8 @@ public slots:
     void updateVSync();
     // Apply the stream profile setting: render preset now, vsync with a new swapchain
     void applyStreamProfile();
+    // Repeat the last swapchain settings, for the session log (it starts after the first swapchain)
+    void logPresentState();
     void updateVulkanDeferredSwap();
     void show();
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
@@ -305,6 +307,8 @@ private:
     uint64_t direct_pending_ready_us = 0;
     // Frame picked up by the render in progress, for [latency-summary] (render thread only)
     LatencySummary::FrameTiming summary_frame_timing;
+    QMutex present_state_mutex;
+    QString last_present_state;
     struct pl_frame direct_frame = {};
     QAtomicInteger<int> direct_frame_reset = 0;
     uint64_t ts_start = 0;

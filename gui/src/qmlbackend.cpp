@@ -949,6 +949,8 @@ void QmlBackend::startSession(bool emit_session_changed)
     if (emit_session_changed)
         prepareStartupPresentation(true);
 
+    if (window)
+        window->logPresentState();
     try {
         session->Start();
     } catch (const Exception &e) {
