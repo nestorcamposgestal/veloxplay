@@ -168,7 +168,11 @@ jobs:
         run: |
           git apply --ignore-whitespace --verbose --directory=third-party/gf-complete/ scripts/windows-vc/gf-complete.patch
 
+      # run-vcpkg leaves VCPKG_BINARY_SOURCES=clear;x-gha,readwrite for the later steps, but plain run
+      # steps lack the cache tokens, and the vcpkg toolchain then fails even with everything installed.
       - name: Configure chiaki-ng
+        env:
+          VCPKG_BINARY_SOURCES: clear
         run: |
           cmake `
           -S . `
@@ -184,6 +188,8 @@ jobs:
           -DCMAKE_PREFIX_PATH="${{ github.workspace }}\${{ env.dep_folder }};${{ env.VULKAN_SDK }}"
 
       - name: Build chiaki-ng
+        env:
+          VCPKG_BINARY_SOURCES: clear
         run: |
           cmake --build build --config Release --clean-first --target chiaki
 
