@@ -59,6 +59,17 @@ enum class Decoder
 	Pi
 };
 
+/**
+ * Stream profile: one choice that sets render preset, upscaling, vsync and HDR together.
+ * Custom keeps the separate settings (vsync, render preset, codec) as the user left them.
+ */
+enum class StreamProfile {
+	Competitive,
+	Balanced,
+	Quality,
+	Custom
+};
+
 enum class PlaceboPreset {
 	Fast,
 	Default,
@@ -262,6 +273,32 @@ class Settings : public QObject
 		void SetLogSanitize(bool enabled)      { settings.setValue("settings/log_sanitize", enabled); }
 		bool GetVSyncEnabled() const           { return settings.value("settings/vsync", false).toBool(); }
 		void SetVSyncEnabled(bool enabled)     { settings.setValue("settings/vsync", enabled); }
+
+		StreamProfile GetStreamProfile() const;
+		void SetStreamProfile(StreamProfile profile);
+		static QString StreamProfileName(StreamProfile profile);
+		/// Vsync as the stream profile asks for it (the Vertical Sync setting only counts in Custom)
+		bool GetEffectiveVSyncEnabled() const;
+		/// Whether vsync may use MAILBOX when the surface has it; Quality keeps plain FIFO
+		bool GetEffectiveMailboxAllowed() const;
+		/// PS5 codec after the stream profile turns HDR on or off; H264 stays H264
+		ChiakiCodec ApplyStreamProfileToCodec(ChiakiCodec codec) const;
+		/// Whether the window's Vulkan surface offers HDR10 (ST 2084): -1 unknown, 0 no, 1 yes
+		static void SetDisplayHdrSupport(int support);
+		static int GetDisplayHdrSupport();
+
+		bool GetWifiStreamingMode() const       { return settings.value("settings/wifi_streaming_mode", true).toBool(); }
+		void SetWifiStreamingMode(bool enabled) { settings.setValue("settings/wifi_streaming_mode", enabled); }
+		// Interface whose Wi-Fi streaming mode a session applied and has not restored yet
+		QString GetWifiStreamingPendingRestore() const { return settings.value("settings/wifi_streaming_pending_restore").toString(); }
+		void SetWifiStreamingPendingRestore(const QString &interface_id)
+		{
+			if(interface_id.isEmpty())
+				settings.remove("settings/wifi_streaming_pending_restore");
+			else
+				settings.setValue("settings/wifi_streaming_pending_restore", interface_id);
+			settings.sync();
+		}
 		uint32_t GetLogLevelMask();
 
 		bool GetHideCursor() const				{ return settings.value("settings/hide_cursor", true).toBool(); }

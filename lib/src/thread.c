@@ -47,12 +47,34 @@ static void *chiaki_timedjoin_helper(void *arg)
 }
 #endif
 
+static ChiakiThreadExitFunc g_exit_cb = NULL;
+static void *g_exit_cb_user = NULL;
+
+static void thread_run_exit_cb(void)
+{
+	ChiakiThreadExitFunc exit_cb = g_exit_cb;
+	if(exit_cb)
+		exit_cb(g_exit_cb_user);
+}
+
 #if _WIN32
 static DWORD WINAPI win32_thread_func(LPVOID param)
 {
 	ChiakiThread *thread = (ChiakiThread *)param;
 	thread->ret = thread->func(thread->arg);
+	thread_run_exit_cb();
 	return 0;
+}
+#else
+static void *posix_thread_func(void *param)
+{
+	ChiakiThread *thread = (ChiakiThread *)param;
+	// Only read the struct before running the function, as on Windows
+	ChiakiThreadFunc func = thread->func;
+	void *arg = thread->arg;
+	void *ret = func(arg);
+	thread_run_exit_cb();
+	return ret;
 }
 #endif
 
@@ -83,7 +105,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_create(ChiakiThread *thread, ChiakiT
 	if(get_thread_limit() <= 1)
 		return CHIAKI_ERR_THREAD;
 #endif
-	int r = pthread_create(&thread->thread, NULL, func, arg);
+	thread->func = func;
+	thread->arg = arg;
+	int r = pthread_create(&thread->thread, NULL, posix_thread_func, thread);
 	if(r != 0)
 		return CHIAKI_ERR_THREAD;
 #endif
@@ -144,6 +168,12 @@ CHIAKI_EXPORT void chiaki_thread_set_affinity_cb(ChiakiThreadAffinityFunc func, 
 {
 	g_affinity_cb = func;
 	g_affinity_cb_user = user;
+}
+
+CHIAKI_EXPORT void chiaki_thread_set_exit_cb(ChiakiThreadExitFunc func, void *user)
+{
+	g_exit_cb_user = user;
+	g_exit_cb = func;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_mutex_init(ChiakiMutex *mutex, bool rec)

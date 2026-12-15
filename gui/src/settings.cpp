@@ -8,6 +8,8 @@
 #include <QKeySequence>
 #include <QCoreApplication>
 
+#include <atomic>
+
 #include <chiaki/config.h>
 
 #define SETTINGS_VERSION 2
@@ -187,6 +189,27 @@ static void MigrateLegacyFrameMixerSetting(QSettings *settings, QSettings *place
 	placebo_settings->endGroup();
 }
 
+static const QMap<StreamProfile, QString> stream_profile_values = {
+	{ StreamProfile::Competitive, "competitive" },
+	{ StreamProfile::Balanced, "balanced" },
+	{ StreamProfile::Quality, "quality" },
+	{ StreamProfile::Custom, "custom" }
+};
+
+// Settings from before stream profiles: whoever already changed vsync, the render preset or
+// the PS5 codec keeps exactly that as the Custom profile; everyone else starts on Balanced.
+static void MigrateStreamProfile(QSettings *settings)
+{
+	if(settings->contains("settings/stream_profile"))
+		return;
+	const bool customized = settings->contains("settings/vsync")
+		|| settings->contains("settings/placebo_preset")
+		|| settings->contains("settings/codec_local_ps5")
+		|| settings->contains("settings/codec_remote_ps5");
+	settings->setValue("settings/stream_profile",
+		stream_profile_values[customized ? StreamProfile::Custom : StreamProfile::Balanced]);
+}
+
 static void MigrateVideoProfile(QSettings *settings)
 {
 	if(settings->contains("settings/resolution"))
@@ -271,6 +294,7 @@ Settings::Settings(const QString &conf, QObject *parent) : QObject(parent),
 	settings.setFallbacksEnabled(false);
 	MigrateSettings(&settings);
 	MigrateVideoProfile(&settings);
+	MigrateStreamProfile(&settings);
 	MigrateControllerMappings(&settings);
 	manual_hosts_id_next = 0;
 	settings.setValue("version", SETTINGS_VERSION);
@@ -606,6 +630,73 @@ static ChiakiCodec clampCodecForBackend(RenderBackend backend, ChiakiCodec codec
 {
 	if (backend == RenderBackend::OpenGL && codec == CHIAKI_CODEC_H265_HDR)
 		return CHIAKI_CODEC_H265;
+	return codec;
+}
+
+static std::atomic<int> display_hdr_support(-1);
+
+void Settings::SetDisplayHdrSupport(int support)
+{
+	display_hdr_support.store(support, std::memory_order_relaxed);
+}
+
+int Settings::GetDisplayHdrSupport()
+{
+	return display_hdr_support.load(std::memory_order_relaxed);
+}
+
+StreamProfile Settings::GetStreamProfile() const
+{
+	auto v = settings.value("settings/stream_profile", stream_profile_values[StreamProfile::Balanced]).toString();
+	return stream_profile_values.key(v, StreamProfile::Balanced);
+}
+
+void Settings::SetStreamProfile(StreamProfile profile)
+{
+	settings.setValue("settings/stream_profile", stream_profile_values[profile]);
+}
+
+QString Settings::StreamProfileName(StreamProfile profile)
+{
+	return stream_profile_values.value(profile, QStringLiteral("unknown"));
+}
+
+bool Settings::GetEffectiveVSyncEnabled() const
+{
+	switch(GetStreamProfile())
+	{
+		case StreamProfile::Competitive:
+			return false;
+		case StreamProfile::Balanced:
+		case StreamProfile::Quality:
+			return true;
+		case StreamProfile::Custom:
+			break;
+	}
+	return GetVSyncEnabled();
+}
+
+bool Settings::GetEffectiveMailboxAllowed() const
+{
+	return GetStreamProfile() != StreamProfile::Quality;
+}
+
+ChiakiCodec Settings::ApplyStreamProfileToCodec(ChiakiCodec codec) const
+{
+	if(codec == CHIAKI_CODEC_H264)
+		return codec;
+	switch(GetStreamProfile())
+	{
+		case StreamProfile::Competitive:
+			return CHIAKI_CODEC_H265;
+		case StreamProfile::Balanced:
+			return clampCodecForBackend(GetRenderBackend(),
+				GetDisplayHdrSupport() == 1 ? CHIAKI_CODEC_H265_HDR : CHIAKI_CODEC_H265);
+		case StreamProfile::Quality:
+			return clampCodecForBackend(GetRenderBackend(), CHIAKI_CODEC_H265_HDR);
+		case StreamProfile::Custom:
+			break;
+	}
 	return codec;
 }
 

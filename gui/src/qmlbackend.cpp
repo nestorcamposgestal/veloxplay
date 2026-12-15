@@ -1,4 +1,7 @@
 #include "qmlbackend.h"
+#include "threadpriority.h"
+#include "latencysummary.h"
+#include "wifistreaming.h"
 #include "qmlsettings.h"
 #include "qmlmainwindow.h"
 #include "streamsession.h"
@@ -296,9 +299,14 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     qmlRegisterUncreatableType<QmlSettings>(uri, 1, 0, "ChiakiSettings", {});
     qmlRegisterUncreatableType<StreamSession>(uri, 1, 0, "ChiakiSession", {});
 
+    ThreadPriority::Install();
+    WifiStreamingMode::RestoreAfterUncleanExit(settings);
+
     QObject *frame_obj = new QObject();
     frame_thread = new QThread(frame_obj);
     frame_thread->setObjectName("frame");
+    // Pulls decoded frames from FFmpeg and hands them to the renderer
+    ThreadPriority::AttachToQThread(frame_thread, "frame");
     frame_thread->start();
     frame_obj->moveToThread(frame_thread);
 
@@ -317,6 +325,11 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             &QmlSettings::vSyncEnabledChanged,
             window,
             &QmlMainWindow::updateVSync,
+            Qt::QueuedConnection);
+    connect(settings_qml,
+            &QmlSettings::streamProfileChanged,
+            window,
+            &QmlMainWindow::applyStreamProfile,
             Qt::QueuedConnection);
     connect(settings_qml,
             &QmlSettings::vulkanDeferredSwapChanged,
@@ -936,6 +949,8 @@ void QmlBackend::startSession(bool emit_session_changed)
     if (emit_session_changed)
         prepareStartupPresentation(true);
 
+    if (window)
+        window->logPresentState();
     try {
         session->Start();
     } catch (const Exception &e) {
@@ -1128,6 +1143,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
         int32_t frames_lost;
         ChiakiFfmpegFrame frame = chiaki_ffmpeg_decoder_pull_frame(decoder, &frames_lost);
+        LatencySummary::AddLost(frames_lost);
         if (!frame.frame)
             return;
         logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
@@ -1153,6 +1169,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
 
         const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        LatencySummary::RecordDecoded(frame.sample_time_us, static_cast<uint64_t>(delivery_us));
         QmlMainWindow *target_window = window;
         QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
             target_window->presentFrame(frame, frames_lost, delivery_us);

@@ -31,8 +31,10 @@
 #include "sessionlog.h"
 #include "controllermanager.h"
 #include "settings.h"
+#include "wifistreaming.h"
 
 #include <QObject>
+#include <memory>
 #include <QImage>
 #include <QMouseEvent>
 #include <QMutex>
@@ -115,6 +117,12 @@ class SdeckHapticsWorker;
 		int32_t noise_suppress_level;
 		int32_t echo_suppress_level;
 #endif
+		bool wifi_streaming_mode = false;
+	StreamProfile stream_profile = StreamProfile::Custom;
+	ChiakiCodec profile_requested_codec = CHIAKI_CODEC_H264;
+	int display_hdr_support = -1;
+	bool effective_vsync = false;
+	bool effective_mailbox_allowed = true;
 		QString duid;
 		QString psn_token;
 		QString psn_account_id;
@@ -242,6 +250,7 @@ class StreamSession : public QObject
 		RumbleHapticsIntensity rumble_haptics_intensity;
 		bool start_mic_unmuted;
 		bool session_started;
+		std::unique_ptr<WifiStreamingMode> wifi_streaming;
 
 		ChiakiFfmpegDecoder *ffmpeg_decoder;
 		void TriggerFfmpegFrameAvailable();
