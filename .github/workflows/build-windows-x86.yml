@@ -118,6 +118,11 @@ jobs:
         run: |
           mkdir build
 
+      # The runner image now ships CMake 4, which refuses cmake_minimum_required < 3.5 (json-c in
+      # the pinned vcpkg baseline, for one). Keep the 3.31 series this workflow was written for.
+      - name: Setup CMake 3.31
+        uses: lukka/get-cmake@v3.31.6
+
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
         with:
