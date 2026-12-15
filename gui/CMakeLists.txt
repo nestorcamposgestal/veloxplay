@@ -55,7 +55,9 @@ set(SOURCE_FILES
 	include/systemdinhibit.h
 	src/systemdinhibit.cpp
 	include/threadpriority.h
+	include/latencysummary.h
 	src/threadpriority.cpp
+	src/latencysummary.cpp
 	include/wifistreaming.h
 	src/wifistreaming.cpp
 	)

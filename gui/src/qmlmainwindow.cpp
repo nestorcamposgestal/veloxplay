@@ -493,6 +493,7 @@ struct DeferredSwapTask
     bool pending_overflow_waiting = false;
     qint64 present_interval_us = 0;
     qint64 present_submit_interval_us = 0;
+    LatencySummary::FrameTiming summary_timing;
 };
 
 class DeferredSwapThread final : public QThread
@@ -564,7 +565,8 @@ protected:
                                                task.pending_frame_waiting,
                                                task.pending_overflow_waiting,
                                                task.present_interval_us,
-                                               task.present_submit_interval_us);
+                                               task.present_submit_interval_us,
+                                               task.summary_timing);
             }
 
             {
@@ -3027,8 +3029,11 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
             if (direct_pending_frame) {
                 av_frame_free(&direct_pending_frame);
                 dropped_frames_current.fetchAndAddRelaxed(1);
+                LatencySummary::AddReplaced(1);
             }
             direct_pending_frame = frame.frame;
+            direct_pending_sample_us = frame.sample_time_us;
+            direct_pending_ready_us = decoder_delivery_us > 0 ? static_cast<uint64_t>(decoder_delivery_us) : 0;
         }
         if (!startup_warmup_frame_active)
             startup_first_real_frame_queued_pending_visibility.storeRelease(1);
@@ -5714,10 +5719,13 @@ bool QmlMainWindow::enqueueDeferredSwap(qint64 submit_begin_us,
     task.pending_overflow_waiting = pending_overflow_waiting;
     task.present_interval_us = present_interval_us;
     task.present_submit_interval_us = present_submit_interval_us;
+    task.summary_timing = summary_frame_timing;
     deferred_present_in_flight.storeRelease(1);
     const bool enqueued = deferred_swap_thread->enqueue(task);
     if (!enqueued)
         deferred_present_in_flight.storeRelease(0);
+    else
+        summary_frame_timing.valid = false;
     return enqueued;
 }
 
@@ -5727,7 +5735,8 @@ void QmlMainWindow::processDeferredSwapTask(qint64 submit_begin_us,
                                             bool pending_frame_waiting,
                                             bool pending_overflow_waiting,
                                             qint64 present_interval_us,
-                                            qint64 present_submit_interval_us)
+                                            qint64 present_submit_interval_us,
+                                            const LatencySummary::FrameTiming &summary_timing)
 {
     auto snapshot_render_schedule_state = [this]() {
         QMutexLocker locker(&render_schedule_mutex);
@@ -5804,6 +5813,7 @@ void QmlMainWindow::processDeferredSwapTask(qint64 submit_begin_us,
             pl_swapchain_swap_buffers(placebo_swapchain);
 
             const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            LatencySummary::RecordPresented(summary_timing, static_cast<uint64_t>(swap_us));
             logSwapInterval(swap_us);
             this->last_swap_return_us.storeRelease(swap_us);
             this->last_present_complete_us.storeRelease(swap_us);
@@ -6813,13 +6823,25 @@ void QmlMainWindow::render()
     const struct pl_frame *direct_frames[] = { &direct_render_frame };
     // pl_frame_mix timestamps are float before libplacebo API 387 and double from it
     const std::remove_cv_t<std::remove_pointer_t<decltype(pl_frame_mix::timestamps)>> direct_timestamps[] = { 0 };
+    summary_frame_timing = {};
+    LatencySummary::SetDirectPath(bypass_frame_queue);
     if (bypass_frame_queue) {
         AVFrame *incoming = nullptr;
         bool reset_direct_frame = false;
+        uint64_t incoming_sample_us = 0;
+        uint64_t incoming_ready_us = 0;
         {
             QMutexLocker locker(&direct_frame_mutex);
             std::swap(incoming, direct_pending_frame);
+            incoming_sample_us = direct_pending_sample_us;
+            incoming_ready_us = direct_pending_ready_us;
             reset_direct_frame = direct_frame_reset.fetchAndStoreRelaxed(0) != 0;
+        }
+        if (incoming && incoming_ready_us > 0) {
+            summary_frame_timing.sample_us = incoming_sample_us;
+            summary_frame_timing.ready_us = incoming_ready_us;
+            summary_frame_timing.pickup_us = chiaki_time_now_monotonic_us();
+            summary_frame_timing.valid = true;
         }
         if (reset_direct_frame) {
             pl_unmap_avframe(placeboGpu(), &direct_frame);
@@ -7062,6 +7084,8 @@ void QmlMainWindow::render()
     if (start_frame_us >= start_frame_begin_us)
     {
         const qint64 start_frame_block_us = start_frame_us - start_frame_begin_us;
+        if (summary_frame_timing.valid)
+            summary_frame_timing.acquire_wait_us = static_cast<uint64_t>(start_frame_block_us);
         logLatencyStats("start_frame_block", start_frame_block_us);
         const auto render_schedule_state = snapshotRenderScheduleState();
         logRenderPhaseStall(start_frame_us,
@@ -7100,6 +7124,10 @@ void QmlMainWindow::render()
     // Submit immediately and let the swapchain / render path enforce pacing.
     auto close_started_frame = [this, timer_owned_playback, present_interval_us, start_frame_us, depth_limit, pending_frame_waiting, pending_overflow_waiting, snapshotQueueDepth, snapshotRenderScheduleState, present_submit_interval_s](bool present) -> bool {
         const qint64 submit_ready_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        if (present)
+            summary_frame_timing.render_done_us = static_cast<uint64_t>(submit_ready_us);
+        else
+            summary_frame_timing.valid = false;
         const int queue_depth_now = snapshotQueueDepth();
         if (detailedVerboseTelemetryEnabled()) {
             static qint64 last_present_trace_log_us = 0;
@@ -7247,6 +7275,8 @@ void QmlMainWindow::render()
                     pl_swapchain_swap_buffers(placebo_swapchain);
                 }
                 const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+                LatencySummary::RecordPresented(summary_frame_timing, static_cast<uint64_t>(swap_us));
+                summary_frame_timing.valid = false;
                 logSwapInterval(swap_us);
                 this->last_swap_return_us.storeRelease(swap_us);
                 present_complete_us = swap_us;

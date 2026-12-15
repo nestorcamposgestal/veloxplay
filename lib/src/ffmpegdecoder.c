@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/pixdesc.h>
 #include <math.h>
+#include <string.h>
 
 static enum AVCodecID chiaki_codec_av_codec_id(ChiakiCodec codec)
 {
@@ -46,6 +47,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *de
 	decoder->synthetic_candidate_duration_us = decoder->synthetic_frame_duration_us;
 	decoder->synthetic_last_sample_time_us = 0;
 	decoder->synthetic_candidate_count = 0;
+	memset(decoder->sample_time_pts, 0, sizeof(decoder->sample_time_pts));
+	memset(decoder->sample_time_us, 0, sizeof(decoder->sample_time_us));
+	decoder->sample_time_next = 0;
 
 	decoder->hw_device_ctx = hw_device_ctx ? av_buffer_ref(hw_device_ctx) : NULL;
 	decoder->hw_pix_fmt = AV_PIX_FMT_NONE;
@@ -151,6 +155,7 @@ CHIAKI_EXPORT void chiaki_ffmpeg_decoder_fini(ChiakiFfmpegDecoder *decoder)
 CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
 	ChiakiFfmpegDecoder *decoder = user;
+	uint64_t sample_time_us = chiaki_time_now_monotonic_us();
 
 	chiaki_mutex_lock(&decoder->mutex);
 	decoder->frames_lost += frames_lost;
@@ -212,6 +217,10 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 	packet->time_base = decoder->synthetic_time_base;
 #endif
 	decoder->synthetic_packet_pts += synthetic_duration_pts;
+	unsigned int sample_time_slot = decoder->sample_time_next % CHIAKI_FFMPEG_DECODER_SAMPLE_TIMES;
+	decoder->sample_time_pts[sample_time_slot] = packet->pts;
+	decoder->sample_time_us[sample_time_slot] = sample_time_us;
+	decoder->sample_time_next = sample_time_slot + 1;
 	int r;
 send_packet:
 	r = avcodec_send_packet(decoder->codec_context, packet);
@@ -296,6 +305,22 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 		frame->decode_error_flags |= 1;
 	}
 	decoder->frames_lost = 0;
+	uint64_t frame_sample_time_us = 0;
+	if(frame)
+	{
+		int64_t frame_pts = frame->pts != AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
+		if(frame_pts != AV_NOPTS_VALUE)
+		{
+			for(unsigned int i = 0; i < CHIAKI_FFMPEG_DECODER_SAMPLE_TIMES; i++)
+			{
+				if(decoder->sample_time_us[i] && decoder->sample_time_pts[i] == frame_pts)
+				{
+					frame_sample_time_us = decoder->sample_time_us[i];
+					break;
+				}
+			}
+		}
+	}
 	AVRational pkt_timebase = decoder->codec_context->pkt_timebase;
 	AVRational ctx_timebase = decoder->codec_context->time_base;
 	AVRational framerate = decoder->codec_context->framerate;
@@ -304,6 +329,7 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 	ChiakiFfmpegFrame frame_plus_stats = {};
 	frame_plus_stats.frame = frame;
 	frame_plus_stats.recovered = recovered;
+	frame_plus_stats.sample_time_us = frame_sample_time_us;
 	if(frame)
 	{
 		chiaki_ffmpeg_frame_get_timing(

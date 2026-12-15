@@ -26,7 +26,14 @@ struct chiaki_ffmpeg_frame_t
 	double pts;
 	double duration;
 	bool recovered;
+	/**
+	 * Monotonic time (chiaki_time_now_monotonic_us) at which the packet this frame was decoded
+	 * from reached the decoder, or 0 if unknown.
+	 */
+	uint64_t sample_time_us;
 };
+
+#define CHIAKI_FFMPEG_DECODER_SAMPLE_TIMES 32
 
 struct chiaki_ffmpeg_decoder_t
 {
@@ -50,6 +57,10 @@ struct chiaki_ffmpeg_decoder_t
 	double synthetic_candidate_duration_us;
 	uint64_t synthetic_last_sample_time_us;
 	uint8_t synthetic_candidate_count;
+	// arrival time of the last packets, by pts, so a decoded frame can tell when its packet came in
+	int64_t sample_time_pts[CHIAKI_FFMPEG_DECODER_SAMPLE_TIMES];
+	uint64_t sample_time_us[CHIAKI_FFMPEG_DECODER_SAMPLE_TIMES];
+	unsigned int sample_time_next;
 };
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *decoder, ChiakiLog *log,

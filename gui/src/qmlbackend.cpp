@@ -1,5 +1,6 @@
 #include "qmlbackend.h"
 #include "threadpriority.h"
+#include "latencysummary.h"
 #include "wifistreaming.h"
 #include "qmlsettings.h"
 #include "qmlmainwindow.h"
@@ -1135,6 +1136,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
         int32_t frames_lost;
         ChiakiFfmpegFrame frame = chiaki_ffmpeg_decoder_pull_frame(decoder, &frames_lost);
+        LatencySummary::AddLost(frames_lost);
         if (!frame.frame)
             return;
         logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
@@ -1160,6 +1162,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
 
         const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        LatencySummary::RecordDecoded(frame.sample_time_us, static_cast<uint64_t>(delivery_us));
         QmlMainWindow *target_window = window;
         QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
             target_window->presentFrame(frame, frames_lost, delivery_us);

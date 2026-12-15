@@ -2,6 +2,7 @@
 
 #include <streamsession.h>
 #include <threadpriority.h>
+#include <latencysummary.h>
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -737,6 +738,7 @@ StreamSession::~StreamSession()
 #endif
 
 	// Before the log closes, so that the result reaches the session log
+	LatencySummary::Stop();
 	if(wifi_streaming)
 		wifi_streaming->Restore();
 
@@ -833,6 +835,7 @@ void StreamSession::Start()
 	ThreadPriority::LogSummary();
 	if(wifi_streaming)
 		wifi_streaming->Apply(host);
+	LatencySummary::Start(GetChiakiLog());
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{

@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "latencysummary.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -222,7 +223,8 @@ private:
                                  bool pending_frame_waiting,
                                  bool pending_overflow_waiting,
                                  qint64 present_interval_us,
-                                 qint64 present_submit_interval_us);
+                                 qint64 present_submit_interval_us,
+                                 const LatencySummary::FrameTiming &summary_timing);
     void drainDeferredSwaps();
     void setStreamMaxFPS(unsigned int max_fps);
     void createSwapchain();
@@ -292,6 +294,11 @@ private:
     bool bypass_frame_queue = true;
     QMutex direct_frame_mutex;
     AVFrame *direct_pending_frame = nullptr;
+    // When direct_pending_frame's packet reached the decoder and when it was ready (guarded by direct_frame_mutex)
+    uint64_t direct_pending_sample_us = 0;
+    uint64_t direct_pending_ready_us = 0;
+    // Frame picked up by the render in progress, for [latency-summary] (render thread only)
+    LatencySummary::FrameTiming summary_frame_timing;
     struct pl_frame direct_frame = {};
     QAtomicInteger<int> direct_frame_reset = 0;
     uint64_t ts_start = 0;
