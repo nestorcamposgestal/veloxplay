@@ -118,6 +118,11 @@ class SdeckHapticsWorker;
 		int32_t echo_suppress_level;
 #endif
 		bool wifi_streaming_mode = false;
+	StreamProfile stream_profile = StreamProfile::Custom;
+	ChiakiCodec profile_requested_codec = CHIAKI_CODEC_H264;
+	int display_hdr_support = -1;
+	bool effective_vsync = false;
+	bool effective_mailbox_allowed = true;
 		QString duid;
 		QString psn_token;
 		QString psn_account_id;

@@ -327,6 +327,11 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             &QmlMainWindow::updateVSync,
             Qt::QueuedConnection);
     connect(settings_qml,
+            &QmlSettings::streamProfileChanged,
+            window,
+            &QmlMainWindow::applyStreamProfile,
+            Qt::QueuedConnection);
+    connect(settings_qml,
             &QmlSettings::vulkanDeferredSwapChanged,
             window,
             &QmlMainWindow::updateVulkanDeferredSwap,

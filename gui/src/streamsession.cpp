@@ -292,6 +292,13 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	// remote connection
 	else
 		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileRemotePS5(): settings->GetVideoProfileRemotePS4();
+	stream_profile = settings->GetStreamProfile();
+	profile_requested_codec = video_profile.codec;
+	display_hdr_support = Settings::GetDisplayHdrSupport();
+	if(chiaki_target_is_ps5(target))
+		video_profile.codec = settings->ApplyStreamProfileToCodec(video_profile.codec);
+	effective_vsync = settings->GetEffectiveVSyncEnabled();
+	effective_mailbox_allowed = settings->GetEffectiveMailboxAllowed();
 	this->target = target;
 	this->nickname = std::move(nickname);
 	this->host = std::move(host);
@@ -469,6 +476,14 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	host = connect_info.host;
 	if(connect_info.wifi_streaming_mode && connect_info.settings)
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
+
+	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
+		Settings::StreamProfileName(connect_info.stream_profile).toUtf8().constData(),
+		chiaki_codec_name(connect_info.video_profile.codec),
+		chiaki_codec_name(connect_info.profile_requested_codec),
+		connect_info.display_hdr_support < 0 ? "unknown" : (connect_info.display_hdr_support ? "1" : "0"),
+		connect_info.effective_vsync ? 1 : 0,
+		connect_info.effective_mailbox_allowed ? 1 : 0);
 	QByteArray host_str = connect_info.host.toUtf8();
 
 	ChiakiConnectInfo chiaki_connect_info = {};

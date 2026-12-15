@@ -907,10 +907,36 @@ DialogView {
 
                     Label {
                         Layout.alignment: Qt.AlignRight
+                        text: qsTr("Stream Profile:")
+                    }
+
+                    C.ComboBox {
+                        Layout.preferredWidth: 520
+                        model: [qsTr("Competitive (no vsync, minimal filters, SDR)"), qsTr("Balanced (vsync without queue, FSR, HDR if the display has it)"), qsTr("Quality (FIFO vsync, FSRCNNX, deband, HDR)"), qsTr("Custom (the settings below)")]
+                        currentIndex: Chiaki.settings.streamProfile
+                        onActivated: (index) => {
+                            let vsyncFor = (profile) => profile === 0 ? false : (profile === 3 ? Chiaki.settings.vSyncEnabled : true);
+                            let vsyncChanged = vsyncFor(index) !== vsyncFor(Chiaki.settings.streamProfile);
+                            Chiaki.settings.streamProfile = index;
+                            // OpenGL only reads vsync at startup, as with the Vertical Sync setting
+                            if (vsyncChanged && Chiaki.window.runtimeRendererBackend === 1 && Chiaki.settings.restartApplication())
+                                Qt.quit()
+                        }
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Balanced)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
                         text: qsTr("Vertical Sync:")
+                        enabled: Chiaki.settings.streamProfile === 3
                     }
 
                     C.CheckBox {
+                        enabled: Chiaki.settings.streamProfile === 3
                         checked: Chiaki.settings.vSyncEnabled
                         onClicked: {
                             Chiaki.settings.vSyncEnabled = checked
@@ -927,9 +953,11 @@ DialogView {
                     Label {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("Render Preset:")
+                        enabled: Chiaki.settings.streamProfile === 3
                     }
 
                     C.ComboBox {
+                        enabled: Chiaki.settings.streamProfile === 3
                         Layout.preferredWidth: 520
                         model: [qsTr("Fast"), qsTr("Default"), qsTr("High Quality"), qsTr("High Quality + Spatial Upscaling"), qsTr("High Quality + Advanced Spatial Upscaling"), qsTr("Custom")]
                         currentIndex: Chiaki.settings.videoPreset

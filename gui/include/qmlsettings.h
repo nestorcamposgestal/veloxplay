@@ -19,6 +19,8 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool logSanitize READ logSanitize WRITE setLogSanitize NOTIFY logSanitizeChanged)
     Q_PROPERTY(bool vSyncEnabled READ vSyncEnabled WRITE setVSyncEnabled NOTIFY vSyncEnabledChanged)
     Q_PROPERTY(bool wifiStreamingMode READ wifiStreamingMode WRITE setWifiStreamingMode NOTIFY wifiStreamingModeChanged)
+    // 0 Competitive, 1 Balanced, 2 Quality, 3 Custom (StreamProfile)
+    Q_PROPERTY(int streamProfile READ streamProfile WRITE setStreamProfile NOTIFY streamProfileChanged)
     Q_PROPERTY(int rumbleHapticsIntensity READ rumbleHapticsIntensity WRITE setRumbleHapticsIntensity NOTIFY rumbleHapticsIntensityChanged)
 #ifdef CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
     Q_PROPERTY(bool steamDeckHaptics READ steamDeckHaptics WRITE setSteamDeckHaptics NOTIFY steamDeckHapticsChanged)
@@ -210,6 +212,8 @@ public:
     void setVSyncEnabled(bool enabled);
 
     bool wifiStreamingMode() const;
+    int streamProfile() const;
+    void setStreamProfile(int profile);
     void setWifiStreamingMode(bool enabled);
 
     int rumbleHapticsIntensity() const;
@@ -626,6 +630,7 @@ signals:
     void logSanitizeChanged();
     void vSyncEnabledChanged();
     void wifiStreamingModeChanged();
+    void streamProfileChanged();
     void rumbleHapticsIntensityChanged();
     void buttonsByPositionChanged();
     void allowJoystickBackgroundEventsChanged();

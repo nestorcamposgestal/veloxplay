@@ -99,7 +99,10 @@ public:
         HighQuality,
         HighQualitySpatial,
         HighQualityAdvancedSpatial,
-        Custom
+        Custom,
+        // Only set by the Balanced stream profile: default render params plus FSR when upscaling.
+        // Never stored as the render preset setting.
+        Balanced
     };
     Q_ENUM(VideoPreset);
 
@@ -164,6 +167,8 @@ public slots:
 
     void updatePlacebo();
     void updateVSync();
+    // Apply the stream profile setting: render preset now, vsync with a new swapchain
+    void applyStreamProfile();
     void updateVulkanDeferredSwap();
     void show();
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
@@ -209,6 +214,7 @@ private:
     void completeStartupVideoVisibility(quint64 generation);
     bool throttleFramePresentation(double interval_s);
     void handleDeferredPresentWake(qint64 timer_fire_us);
+    VideoPreset streamProfileVideoPreset() const;
     bool enqueueDeferredSwap(qint64 submit_begin_us,
                              int queue_depth_at_submit,
                              int depth_limit,
@@ -486,6 +492,7 @@ private:
         PFN_vkDestroySurfaceKHR vkDestroySurfaceKHR;
         // Optional: without it the vsync path keeps FIFO
         PFN_vkGetPhysicalDeviceSurfacePresentModesKHR vkGetPhysicalDeviceSurfacePresentModesKHR;
+        PFN_vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceFormatsKHR;
         PFN_vkWaitSemaphores vkWaitSemaphores;
         PFN_vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceQueueFamilyProperties;
         PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2;

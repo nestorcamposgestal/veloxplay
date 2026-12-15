@@ -54,6 +54,7 @@ extern "C" {
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QtGlobal>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -62,6 +63,7 @@ extern "C" {
 #include <limits>
 #include <utility>
 #include <atomic>
+#include <vector>
 #if defined(Q_OS_MACOS)
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -2463,6 +2465,8 @@ static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset pres
         return nullptr;
 
     switch (preset) {
+    case QmlMainWindow::VideoPreset::Balanced:
+        return fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
         return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
@@ -2972,6 +2976,7 @@ const struct pl_filter_config *QmlMainWindow::effectiveFrameMixerConfig(const st
         return frame_mixer_config(settings);
     }
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
@@ -2997,6 +3002,7 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
         return frame_mixer_config(settings) != nullptr;
     }
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
@@ -4854,8 +4860,8 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         format.setAlphaBufferSize(8);
         format.setDepthBufferSize(24);
         format.setStencilBufferSize(8);
-        format.setSwapInterval(settings->GetVSyncEnabled() ? 1 : 0);
-        present_vsync_enabled = settings->GetVSyncEnabled();
+        format.setSwapInterval(settings->GetEffectiveVSyncEnabled() ? 1 : 0);
+        present_vsync_enabled = settings->GetEffectiveVSyncEnabled();
 #if defined(Q_OS_MACOS)
         // macOS only exposes modern OpenGL as a core profile.
         if (format.majorVersion() < 4) {
@@ -5024,6 +5030,8 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 #undef GET_PROC
         vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(
             placebo_vk_inst->get_proc_addr(placebo_vk_inst->instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
+        vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(
+            placebo_vk_inst->get_proc_addr(placebo_vk_inst->instance, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
 
         const char *opt_dev_extensions[] = {
             VK_KHR_VIDEO_QUEUE_EXTENSION_NAME,
@@ -5340,27 +5348,7 @@ renderer_backend_ready:
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
 
-    switch (settings->GetPlaceboPreset()) {
-    case PlaceboPreset::Fast:
-        setVideoPreset(VideoPreset::Fast);
-        break;
-    case PlaceboPreset::Default:
-        setVideoPreset(VideoPreset::Default);
-        break;
-    case PlaceboPreset::HighQualitySpatial:
-        setVideoPreset(VideoPreset::HighQualitySpatial);
-        break;
-    case PlaceboPreset::HighQualityAdvancedSpatial:
-        setVideoPreset(VideoPreset::HighQualityAdvancedSpatial);
-        break;
-    case PlaceboPreset::Custom:
-        setVideoPreset(VideoPreset::Custom);
-        break;
-    case PlaceboPreset::HighQuality:
-    default:
-        setVideoPreset(VideoPreset::HighQuality);
-        break;
-    }
+    setVideoPreset(streamProfileVideoPreset());
     setZoomFactor(settings->GetZoomFactor());
 }
 
@@ -5888,6 +5876,52 @@ void QmlMainWindow::updatePlacebo()
     schedule_frame_mixer_active.storeRelaxed(configuredFrameMixerEnabledForScheduling() ? 1 : 0);
 }
 
+QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
+{
+    switch (settings->GetStreamProfile()) {
+    case StreamProfile::Competitive:
+        // pl_render_fast_params: no scalers, dithering or deband; no spatial upscaler
+        return VideoPreset::Fast;
+    case StreamProfile::Balanced:
+        // pl_render_default_params, plus FSR (with its mild RCAS sharpening) when upscaling
+        return VideoPreset::Balanced;
+    case StreamProfile::Quality:
+        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
+        return VideoPreset::HighQualitySpatial;
+    case StreamProfile::Custom:
+        break;
+    }
+    switch (settings->GetPlaceboPreset()) {
+    case PlaceboPreset::Fast:
+        return VideoPreset::Fast;
+    case PlaceboPreset::Default:
+        return VideoPreset::Default;
+    case PlaceboPreset::HighQualitySpatial:
+        return VideoPreset::HighQualitySpatial;
+    case PlaceboPreset::HighQualityAdvancedSpatial:
+        return VideoPreset::HighQualityAdvancedSpatial;
+    case PlaceboPreset::Custom:
+        return VideoPreset::Custom;
+    case PlaceboPreset::HighQuality:
+        break;
+    }
+    return VideoPreset::HighQuality;
+}
+
+void QmlMainWindow::applyStreamProfile()
+{
+    const VideoPreset preset = streamProfileVideoPreset();
+    qCInfo(chiakiGui).nospace()
+        << "[profile] applied profile=" << Settings::StreamProfileName(settings->GetStreamProfile())
+        << " render_preset=" << static_cast<int>(preset)
+        << " vsync=" << (settings->GetEffectiveVSyncEnabled() ? 1 : 0)
+        << " mailbox_allowed=" << (settings->GetEffectiveMailboxAllowed() ? 1 : 0)
+        << " (HDR changes apply from the next session)";
+    setVideoPreset(preset);
+    renderparams_changed = true;
+    updateVSync();
+}
+
 void QmlMainWindow::updateVSync()
 {
     if (!pendingFrameOverflowEnabled()) {
@@ -6036,13 +6070,33 @@ void QmlMainWindow::createSwapchain()
     surface_create_failure_first_us = 0;
 
     const int swapchain_depth = 1;
-    const bool vsync_enabled = settings->GetVSyncEnabled();
+    const StreamProfile stream_profile = settings->GetStreamProfile();
+    const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
+    const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
+    // Whether the surface offers HDR10, for the Balanced profile ("HDR if the display has it").
+    // Windows lists this colour space when HDR is on for the display the window is on.
+    int hdr10_surface = -1;
+    if (vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR) {
+        uint32_t format_count = 0;
+        VkResult formats_result = vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR(placebo_vulkan->phys_device, surface, &format_count, nullptr);
+        if (formats_result == VK_SUCCESS && format_count > 0) {
+            std::vector<VkSurfaceFormatKHR> formats(format_count);
+            formats_result = vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR(placebo_vulkan->phys_device, surface, &format_count, formats.data());
+            if (formats_result == VK_SUCCESS || formats_result == VK_INCOMPLETE) {
+                formats.resize(format_count);
+                hdr10_surface = std::any_of(formats.begin(), formats.end(), [](const VkSurfaceFormatKHR &f) {
+                    return f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+                }) ? 1 : 0;
+            }
+        }
+    }
+    Settings::SetDisplayHdrSupport(hdr10_surface);
     // With vsync, MAILBOX shows the newest finished frame at the next refresh without
     // tearing and without making the renderer wait for a free image, so it has less
     // latency than FIFO. Only ask for it when the surface lists it.
     bool present_modes_known = false;
     bool mailbox_supported = false;
-    if (vsync_enabled && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
+    if (vsync_enabled && mailbox_allowed && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
         uint32_t mode_count = 0;
         VkResult modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, nullptr);
         if (modes_result == VK_SUCCESS && mode_count > 0) {
@@ -6056,7 +6110,7 @@ void QmlMainWindow::createSwapchain()
         }
     }
     const VkPresentModeKHR requested_mode = !vsync_enabled ? VK_PRESENT_MODE_IMMEDIATE_KHR
-        : mailbox_supported ? VK_PRESENT_MODE_MAILBOX_KHR
+        : (mailbox_allowed && mailbox_supported) ? VK_PRESENT_MODE_MAILBOX_KHR
         : VK_PRESENT_MODE_FIFO_KHR;
     auto presentModeName = [](VkPresentModeKHR mode) -> const char * {
         switch (mode) {
@@ -6082,10 +6136,13 @@ void QmlMainWindow::createSwapchain()
         present_vsync_enabled = true;
     }
     qCInfo(chiakiGui).nospace()
-        << "[present] swapchain_create vsync_setting=" << (vsync_enabled ? 1 : 0)
+        << "[present] swapchain_create profile=" << Settings::StreamProfileName(stream_profile)
+        << " vsync=" << (vsync_enabled ? 1 : 0)
+        << " mailbox_allowed=" << (mailbox_allowed ? 1 : 0)
         << " requested_mode=" << presentModeName(requested_mode)
         << " selected_mode=" << presentModeName(swapchain_params.present_mode)
         << " mailbox_supported=" << (present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown")
+        << " hdr10_surface=" << (hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0"))
         << " swapchain_depth=" << swapchain_depth
         << " present_vsync_enabled=" << (present_vsync_enabled ? 1 : 0)
         << " created=" << (placebo_swapchain ? 1 : 0);
@@ -6721,6 +6778,7 @@ void QmlMainWindow::render()
         render_params = &pl_render_fast_params;
         break;
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
         render_params = &pl_render_default_params;
         if (render_params->deinterlace_params)
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
@@ -7605,6 +7663,9 @@ void QmlMainWindow::render()
         params.hooks = active_hooks;
         params.num_hooks = 1;
         switch (video_preset) {
+        case VideoPreset::Balanced:
+            qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (balanced profile)";
+            break;
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)
                 qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
