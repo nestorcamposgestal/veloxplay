@@ -60,8 +60,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.12.*"
-          # aqtinstall 3.3.0 no longer finds Qt 6.12 in the Qt repository; same source as build-windows-arm.yml
-          aqtsource: 'git+https://github.com/streetpea/aqtinstall.git@master'
+          # Qt 6.11+ for Windows x64 sits in per-arch folders (qt6_6121/qt6_6121_msvc2022_64);
+          # aqtinstall 3.3.0 on PyPI does not know that yet, its master does (miurahr/aqtinstall 7e5a5c3)
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
           host: 'windows'
           target: 'desktop'
           modules: 'qtwebengine qtpositioning qtwebchannel qtwebsockets qtserialport'
