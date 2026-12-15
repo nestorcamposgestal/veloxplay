@@ -39,7 +39,7 @@ Cada fase se cierra solo si la medición mejora o no empeora.
 
 ### 1. Base y medición en Windows
 - [x] Repo `veloxplay` con `main` = upstream (commit `43728af`) y rama de trabajo `nestor/plan`.
-- [ ] Comprobar que `build-windows-x86.yml` (solo se lanza a mano, `workflow_dispatch`) genera el `.exe` en VeloxPlay y anotar cuánto tarda: el repo es privado y los minutos de Windows en GitHub Actions son limitados.
+- [x] Comprobar que `build-windows-x86.yml` (solo se lanza a mano, `workflow_dispatch`) genera el `.exe` en VeloxPlay y anotar cuánto tarda: el repo es privado y los minutos de Windows en GitHub Actions son limitados. Tarda unos 30 min (17 de ellos compilando las dependencias de vcpkg, que no tienen caché) y genera el instalador y el zip portable. Ahora también se lanza con cada push a `feat/**` (un commit con `[skip ci]` no lo lanza). Necesitó varios arreglos porque estaba roto también en upstream (detalle en el PR de las fases 1 y 2).
 - [x] Opción para activar logs `[latency]` y estadísticas en pantalla sin recompilar. Ya existía: *Verbose Logging* (Ajustes → Config) saca los `[latency]` de esperas y picos; el detalle por etapa cada segundo necesita además la variable de entorno `CHIAKI_VERBOSE_LOG_NOISE=1`; las estadísticas en pantalla son *Show Stream Stats During Gameplay* (Ajustes → Audio/Wifi). Nuevo: línea `[latency-summary]` cada 10 s, siempre activa (media y p95 de decode, queue, render, present y total, más fotogramas perdidos y sustituidos), sin bloquear el vídeo.
 - [ ] Medir la línea base: grabación a 240 fps (pulsación → cambio en pantalla), ≥ 20 pulsaciones, media y percentil 95.
 
