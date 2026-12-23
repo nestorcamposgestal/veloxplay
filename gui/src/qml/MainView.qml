@@ -98,7 +98,12 @@ Item {
     function remove() {
         const host = currentHost;
         if (canDelete(host))
-            root.showConfirmDialog(qsTr("Delete Console"), qsTr("Are you sure you want to delete this console?"), () => Chiaki.deleteHost(host.hostIndex));
+            root.showConfirmDialog(qsTr("Delete Console"), qsTr("Are you sure you want to delete this console?"), () => {
+                // Its place in the list can change while the question is open
+                const found = cards.find((card) => card.manual && hostId(card) === hostId(host));
+                if (found)
+                    Chiaki.deleteHost(found.hostIndex);
+            });
         else if (canHide(host))
             root.showConfirmDialog(qsTr("Hide Console"), qsTr("Are you sure you want to hide this console?") + "\n\n" + qsTr("Note: You can unhide from the Consoles section of the Settings under Hidden Consoles"), () => Chiaki.hideHost(host.mac, host.name));
     }
@@ -343,7 +348,7 @@ Item {
                         }
                         width: 150 * root.unit
                         height: width
-                        upright: card.host ? card.host.ps5 : true
+                        upright: !!(card.host ? card.host.ps5 : true)
                         light: card.hostState ? card.hostState.color : root.theme.off
                     }
 

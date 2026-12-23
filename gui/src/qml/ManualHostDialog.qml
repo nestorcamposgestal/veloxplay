@@ -49,6 +49,8 @@ DialogView {
                 Layout.preferredWidth: 400
                 lastInFocusChain: true
                 textRole: "name"
+                // The mouse has already set it here; the keyboard and the gamepad have not
+                onActivated: (index) => currentIndex = index
                 model: {
                     let m = [];
                     if(Chiaki.settings.registeredHosts.length > 0)

@@ -58,6 +58,8 @@ DialogView {
                 firstInFocusChain: true
                 model: Chiaki.settings.profiles
                 currentIndex: Math.max(0, model.indexOf(Chiaki.settings.currentProfile))
+                // The mouse has already set it here; the keyboard and the gamepad have not
+                onActivated: (index) => currentIndex = index
                 lastInFocusChain: model[currentIndex] == "default" || model[currentIndex] == Chiaki.settings.currentProfile
             }
 
