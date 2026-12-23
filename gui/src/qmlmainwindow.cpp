@@ -2439,7 +2439,7 @@ static const char *render_params_path()
     return qPrintable(path);
 }
 
-static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path)
+static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path, const QList<QPair<QByteArray, QByteArray>> &replacements = {})
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -2448,54 +2448,108 @@ static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path)
     }
 
     QByteArray shader = file.readAll();
+    for (const auto &replacement : replacements)
+        shader.replace(replacement.first, replacement.second);
     const struct pl_hook *hook = pl_mpv_user_shader_parse(gpu, shader.constData(), static_cast<size_t>(shader.size()));
     if (!hook)
         qCWarning(chiakiGui) << "Failed to parse shader resource" << path;
     return hook;
 }
 
-static bool uses_fsrcnnx(PlaceboUpscaler upscaler)
+// Sets a parameter of a hook. The renderer reads it when it draws the next frame.
+static void set_hook_parameter(const struct pl_hook *hook, const char *name, float value)
 {
-    return upscaler == PlaceboUpscaler::FSRCNNX8 || upscaler == PlaceboUpscaler::FSRCNNX16;
+    for (int i = 0; hook && i < hook->num_parameters; i++) {
+        const struct pl_hook_par &parameter = hook->parameters[i];
+        if (strcmp(parameter.name, name) != 0)
+            continue;
+        if (parameter.type == PL_VAR_FLOAT)
+            parameter.data->f = value;
+        else
+            parameter.data->i = static_cast<int>(value);
+        return;
+    }
 }
 
+// VK_PRESENT_MODE_FIFO_LATEST_READY_EXT, which older Vulkan headers do not have
+static constexpr VkPresentModeKHR fifo_latest_ready_mode = static_cast<VkPresentModeKHR>(1000361000);
+
 static constexpr float spatial_upscale_threshold = 1.2f;
+// Up to this output height the automatic choice adds no upscaler of its own
+static constexpr float automatic_upscale_min_height = 1080.5f;
 
 static bool uses_custom_upscale_hook(PlaceboUpscaler upscaler)
 {
-    return upscaler == PlaceboUpscaler::FSR || uses_fsrcnnx(upscaler);
+    switch (upscaler) {
+    case PlaceboUpscaler::FSR:
+    case PlaceboUpscaler::FSRCNNX8:
+    case PlaceboUpscaler::FSRCNNX16:
+    case PlaceboUpscaler::MWSR:
+    case PlaceboUpscaler::SGSR:
+    case PlaceboUpscaler::Automatic:
+        return true;
+    default:
+        return false;
+    }
 }
 
-static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset preset,
-                                                 PlaceboUpscaler upscaler,
-                                                 float upscale_factor,
-                                                 const struct pl_hook *fsr_hook,
-                                                 const struct pl_hook *hook8,
-                                                 const struct pl_hook *hook16)
+struct SpatialHook
+{
+    const struct pl_hook *hook = nullptr;
+    const char *name = "none"; // For the log
+};
+
+struct SpatialHooks
+{
+    SpatialHook fsr;
+    SpatialHook fsrcnnx8;
+    SpatialHook fsrcnnx16;
+    SpatialHook mwsr;
+    SpatialHook sgsr;
+};
+
+static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
+                                       PlaceboUpscaler upscaler,
+                                       float upscale_factor,
+                                       float output_height,
+                                       bool integrated_gpu,
+                                       const SpatialHooks &hooks)
 {
     if (upscale_factor <= 1.0f)
-        return nullptr;
+        return {};
+
+    const bool large_upscale = upscale_factor >= spatial_upscale_threshold;
+    // MWSR is one pass, several times faster than FSR's two, which is what an integrated card needs
+    const SpatialHook automatic = output_height < automatic_upscale_min_height ? SpatialHook{}
+        : integrated_gpu ? hooks.mwsr
+        : hooks.fsr;
 
     switch (preset) {
     case QmlMainWindow::VideoPreset::Balanced:
-        return fsr_hook;
+        return automatic;
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+        return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+        return large_upscale ? hooks.fsrcnnx16 : hooks.fsr;
     case QmlMainWindow::VideoPreset::Custom:
         switch (upscaler) {
         case PlaceboUpscaler::FSR:
-            return fsr_hook;
+            return hooks.fsr;
         case PlaceboUpscaler::FSRCNNX8:
-            return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+            return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
         case PlaceboUpscaler::FSRCNNX16:
-            return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+            return large_upscale ? hooks.fsrcnnx16 : hooks.fsr;
+        case PlaceboUpscaler::MWSR:
+            return hooks.mwsr;
+        case PlaceboUpscaler::SGSR:
+            return hooks.sgsr;
+        case PlaceboUpscaler::Automatic:
+            return automatic;
         default:
-            return nullptr;
+            return {};
         }
     default:
-        return nullptr;
+        return {};
     }
 }
 
@@ -2706,6 +2760,10 @@ QmlMainWindow::~QmlMainWindow()
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
     pl_mpv_user_shader_destroy(&fsr_hook);
+    pl_mpv_user_shader_destroy(&mwsr_hook);
+    pl_mpv_user_shader_destroy(&sgsr_hook);
+    pl_mpv_user_shader_destroy(&rcas_luma_hook);
+    pl_mpv_user_shader_destroy(&rcas_rgb_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -5134,7 +5192,24 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME,
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+            VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME,
+#endif
+#ifdef VK_KHR_present_mode_fifo_latest_ready
+            VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME,
+#endif
         };
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+        // libplacebo turns off the features the device does not have
+        VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT latest_ready_features = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT,
+            .presentModeFifoLatestReady = VK_TRUE,
+        };
+        VkPhysicalDeviceFeatures2 extra_features = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &latest_ready_features,
+        };
+#endif
 
         struct pl_vulkan_params vulkan_params = {
             .instance = placebo_vk_inst->instance,
@@ -5143,7 +5218,10 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             PL_VULKAN_DEFAULTS
             .extra_queues = VK_QUEUE_VIDEO_DECODE_BIT_KHR,
             .opt_extensions = opt_dev_extensions,
-            .num_opt_extensions = 4,
+            .num_opt_extensions = static_cast<int>(std::size(opt_dev_extensions)),
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+            .features = &extra_features,
+#endif
         };
         placebo_vulkan = pl_vulkan_create(placebo_log, &vulkan_params);
         if (!placebo_vulkan) {
@@ -5180,6 +5258,12 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         vk_funcs.vkGetPhysicalDeviceProperties2(placebo_vulkan->phys_device, &device_props);
         vk_device_props = device_props.properties;
         vk_device_driver_props = driver_props;
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+        for (auto *feature = static_cast<const VkBaseInStructure *>(placebo_vulkan->features->pNext); feature; feature = feature->pNext) {
+            if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT)
+                vk_fifo_latest_ready = reinterpret_cast<const VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT *>(feature)->presentModeFifoLatestReady;
+        }
+#endif
         integrated_gpu = vk_device_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         if(vk_device_props.vendorID == 0x1002)
         {
@@ -5447,6 +5531,13 @@ renderer_backend_ready:
     pl_options_reset(this->renderparams_opts, &pl_render_high_quality_params);
     this->renderparams_changed = true;
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
+    this->mwsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/MWSR.glsl"));
+    this->sgsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/SGSR.glsl"));
+    this->rcas_luma_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/RCAS.glsl"),
+        { { "@HOOK@", "LUMA" }, { "@COMPONENTS@", "//!COMPONENTS 1" }, { "@LUMA_ONLY@", "1" } });
+    this->rcas_rgb_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/RCAS.glsl"),
+        { { "@HOOK@", "MAIN" }, { "@COMPONENTS@\n", "" }, { "@LUMA_ONLY@", "0" } });
+    sharpness.storeRelaxed(settings->GetSharpness());
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
@@ -5986,7 +6077,7 @@ QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
         // pl_render_fast_params: no scalers, dithering or deband; no spatial upscaler
         return VideoPreset::Fast;
     case StreamProfile::Balanced:
-        // pl_render_default_params, plus FSR (with its mild RCAS sharpening) when upscaling
+        // pl_render_default_params, plus the automatic upscaler: FSR, or MWSR on integrated graphics
         return VideoPreset::Balanced;
     case StreamProfile::Quality:
         // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
@@ -6033,6 +6124,12 @@ void QmlMainWindow::applyStreamProfile()
     setVideoPreset(preset);
     renderparams_changed = true;
     updateVSync();
+}
+
+void QmlMainWindow::updateSharpness()
+{
+    sharpness.storeRelaxed(settings->GetSharpness());
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
 }
 
 void QmlMainWindow::updateVSync()
@@ -6258,9 +6355,11 @@ void QmlMainWindow::createSwapchain()
     Settings::SetDisplayHdrSupport(hdr10_surface);
     // With vsync, MAILBOX shows the newest finished frame at the next refresh without
     // tearing and without making the renderer wait for a free image, so it has less
-    // latency than FIFO. Only ask for it when the surface lists it.
+    // latency than FIFO. Only ask for it when the surface lists it. FIFO_LATEST_READY also
+    // shows the newest frame, and some drivers without MAILBOX have it.
     bool present_modes_known = false;
     bool mailbox_supported = false;
+    bool latest_ready_supported = false;
     if (vsync_enabled && mailbox_allowed && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
         uint32_t mode_count = 0;
         VkResult modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, nullptr);
@@ -6271,11 +6370,14 @@ void QmlMainWindow::createSwapchain()
                 present_modes_known = true;
                 modes.resize(mode_count);
                 mailbox_supported = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end();
+                latest_ready_supported = vk_fifo_latest_ready
+                    && std::find(modes.begin(), modes.end(), fifo_latest_ready_mode) != modes.end();
             }
         }
     }
     const VkPresentModeKHR requested_mode = !vsync_enabled ? VK_PRESENT_MODE_IMMEDIATE_KHR
         : (mailbox_allowed && mailbox_supported) ? VK_PRESENT_MODE_MAILBOX_KHR
+        : (mailbox_allowed && latest_ready_supported) ? fifo_latest_ready_mode
         : VK_PRESENT_MODE_FIFO_KHR;
     auto presentModeName = [](VkPresentModeKHR mode) -> const char * {
         switch (mode) {
@@ -6283,6 +6385,7 @@ void QmlMainWindow::createSwapchain()
         case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
         case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
         case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
+        case fifo_latest_ready_mode: return "FIFO_LATEST_READY";
         default: return "OTHER";
         }
     };
@@ -6302,13 +6405,14 @@ void QmlMainWindow::createSwapchain()
     }
     const QString present_state = QStringLiteral(
         "backend=vulkan profile=%1 vsync=%2 mailbox_allowed=%3 requested_mode=%4 selected_mode=%5"
-        " mailbox_supported=%6 hdr10_surface=%7 swapchain_depth=%8 present_vsync_enabled=%9 created=%10")
+        " mailbox_supported=%6 latest_ready_supported=%7 hdr10_surface=%8 swapchain_depth=%9 present_vsync_enabled=%10 created=%11")
         .arg(Settings::StreamProfileName(stream_profile))
         .arg(vsync_enabled ? 1 : 0)
         .arg(mailbox_allowed ? 1 : 0)
         .arg(QLatin1String(presentModeName(requested_mode)))
         .arg(QLatin1String(presentModeName(swapchain_params.present_mode)))
         .arg(QLatin1String(present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown"))
+        .arg(QLatin1String(present_modes_known ? (latest_ready_supported ? "1" : "0") : "unknown"))
         .arg(QLatin1String(hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0")))
         .arg(swapchain_depth)
         .arg(present_vsync_enabled ? 1 : 0)
@@ -7910,7 +8014,7 @@ void QmlMainWindow::render()
     if (sw_frame.color_repr.alpha == PL_ALPHA_NONE)
         params.background_transparency = 0.0;
 
-    const struct pl_hook *fsrcnnx_hook = nullptr;
+    SpatialHook spatial_hook;
     if (hint_frame) {
         const float src_width = fabsf(pl_rect_w(hint_frame->crop));
         const float src_height = fabsf(pl_rect_h(hint_frame->crop));
@@ -7918,49 +8022,50 @@ void QmlMainWindow::render()
         const float dst_height = fabsf(pl_rect_h(target_frame.crop));
         if (src_width > 0.0f && src_height > 0.0f) {
             const float upscale_factor = qMin(dst_width / src_width, dst_height / src_height);
-            fsrcnnx_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
-                                               fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
+            const SpatialHooks spatial_hooks = {
+                { fsr_hook, "FSR" },
+                { fsrcnnx_hook_8, "FSRCNNX8" },
+                { fsrcnnx_hook_16, "FSRCNNX16" },
+                { mwsr_hook, "MWSR" },
+                { sgsr_hook, "SGSR" },
+            };
+            spatial_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
+                                               dst_height, integrated_gpu, spatial_hooks);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook};
-    if (fsrcnnx_hook) {
-        params.hooks = active_hooks;
-        params.num_hooks = 1;
-        switch (video_preset) {
-        case VideoPreset::Balanced:
-            qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (balanced profile)";
-            break;
-        case VideoPreset::HighQualitySpatial:
-            if (fsrcnnx_hook == fsr_hook)
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
-            else
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSRCNNX x2 8-0-4-1";
-            break;
-        case VideoPreset::HighQualityAdvancedSpatial:
-            if (fsrcnnx_hook == fsr_hook)
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
-            else
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSRCNNX x2 16-0-4-1";
-            break;
-        case VideoPreset::Custom:
-            if (fsrcnnx_hook == fsr_hook) {
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSR";
-            } else {
-                switch (configured_upscaler) {
-                case PlaceboUpscaler::FSRCNNX8:
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSRCNNX x2 8-0-4-1";
-                break;
-                case PlaceboUpscaler::FSRCNNX16:
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSRCNNX x2 16-0-4-1";
-                break;
-                default:
-                    break;
-                }
+    const struct pl_hook *active_hooks[2] = {};
+    params.hooks = active_hooks;
+    params.num_hooks = 0;
+    if (spatial_hook.hook)
+        active_hooks[params.num_hooks++] = spatial_hook.hook;
+    if (hint_frame) {
+        const int sharpness_percent = sharpness.loadRelaxed();
+        set_hook_parameter(mwsr_hook, "MWSR_HDR", pl_color_space_is_hdr(&hint_frame->color) ? 1.0f : 0.0f);
+        if (spatial_hook.hook && spatial_hook.hook == fsr_hook) {
+            // It has the same sharpening pass built in
+            set_hook_parameter(fsr_hook, "fsr_strength", sharpness_percent < 0 ? 0.8706f : sharpness_percent / 100.0f);
+        } else if (sharpness_percent > 0) {
+            const struct pl_hook *rcas_hook = spatial_hook.hook && spatial_hook.hook == mwsr_hook ? rcas_rgb_hook : rcas_luma_hook;
+            if (rcas_hook) {
+                set_hook_parameter(rcas_hook, "rcas_strength", sharpness_percent / 100.0f);
+                active_hooks[params.num_hooks++] = rcas_hook;
             }
-            break;
-        default:
-            break;
         }
+        if (active_upscaler != spatial_hook.name) {
+            active_upscaler = spatial_hook.name;
+            LatencySummary::SetUpscaler(active_upscaler);
+            qCInfo(chiakiGui).nospace() << "[upscaler] selected=" << active_upscaler
+                << " source_height=" << fabsf(pl_rect_h(hint_frame->crop))
+                << " output_height=" << fabsf(pl_rect_h(target_frame.crop))
+                << " integrated_gpu=" << (integrated_gpu ? 1 : 0)
+                << " sharpness=" << sharpness_percent;
+        }
+        // The times are of an earlier frame: the graphics card reports them when it finishes
+        gpu_frame_ns = 0;
+        params.info_priv = &gpu_frame_ns;
+        params.info_callback = [](void *priv, const struct pl_render_info *info) {
+            *static_cast<uint64_t *>(priv) += info->pass->last;
+        };
     }
 
     for (int i = 0; i < frame_mix.num_frames; i++) {
@@ -8010,6 +8115,8 @@ void QmlMainWindow::render()
         schedulePostSwapchainRecreateRefresh();
         return;
     }
+    if (hint_frame)
+        LatencySummary::RecordGpu(gpu_frame_ns / 1000);
     {
         const qint64 render_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
         if (render_after_us >= render_call_begin_us) {

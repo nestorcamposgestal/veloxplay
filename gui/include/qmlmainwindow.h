@@ -101,7 +101,7 @@ public:
         HighQualitySpatial,
         HighQualityAdvancedSpatial,
         Custom,
-        // Only set by the Balanced stream profile: default render params plus FSR when upscaling.
+        // Only set by the Balanced stream profile: default render params plus the automatic upscaler.
         // Never stored as the render preset setting.
         Balanced
     };
@@ -170,6 +170,7 @@ public slots:
     void updateVSync();
     // Apply the stream profile setting: render preset now, vsync with a new swapchain
     void applyStreamProfile();
+    void updateSharpness();
     // Repeat the last swapchain settings, for the session log (it starts after the first swapchain)
     void logPresentState();
     void updateVulkanDeferredSwap();
@@ -331,6 +332,7 @@ private:
     bool amd_card = false;
     bool nvidia_card = false;
     bool integrated_gpu = false;
+    bool vk_fifo_latest_ready = false;
     bool direct_stream = false;
     std::atomic<qint64> queue_pts_origin_cached_us = -1;
     uint64_t next_frame_target_us = 0;
@@ -495,6 +497,14 @@ private:
     pl_options renderparams_opts = {};
     bool renderparams_changed = false;
     const struct pl_hook *fsr_hook = nullptr;
+    const struct pl_hook *mwsr_hook = nullptr;
+    const struct pl_hook *sgsr_hook = nullptr;
+    // Sharpening of the luma plane, and of the RGB picture after MWSR
+    const struct pl_hook *rcas_luma_hook = nullptr;
+    const struct pl_hook *rcas_rgb_hook = nullptr;
+    QAtomicInteger<int> sharpness{-1};
+    const char *active_upscaler = nullptr;
+    uint64_t gpu_frame_ns = 0;
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 

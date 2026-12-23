@@ -255,6 +255,19 @@ void QmlSettings::setWifiStreamingMode(bool enabled)
     emit wifiStreamingModeChanged();
 }
 
+int QmlSettings::sharpness() const
+{
+    return settings->GetSharpness();
+}
+
+void QmlSettings::setSharpness(int sharpness)
+{
+    if (sharpness == settings->GetSharpness())
+        return;
+    settings->SetSharpness(sharpness);
+    emit sharpnessChanged();
+}
+
 int QmlSettings::streamProfile() const
 {
     return static_cast<int>(settings->GetStreamProfile());
@@ -1919,6 +1932,7 @@ void QmlSettings::refreshAllKeys()
     emit logSanitizeChanged();
     emit vSyncEnabledChanged();
     emit wifiStreamingModeChanged();
+    emit sharpnessChanged();
     emit streamProfileChanged();
     emit hapticOverrideChanged();
     emit rumbleHapticsIntensityChanged();

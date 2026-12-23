@@ -17,7 +17,11 @@
  *  present swapchain acquire wait + submit + swap until the present call returns
  *  total   packet handed to the decoder -> present call returned
  *
- * plus the frames lost before decoding and the frames replaced before they were shown.
+ * and, apart from those because it overlaps them:
+ *
+ *  gpu     time the graphics card spent on the video frame (scaling, colour, sharpening)
+ *
+ * plus the upscaler in use, the frames lost before decoding and the frames replaced before they were shown.
  *
  * Recording is lock-free (relaxed atomics into fixed arrays), so the video threads never wait
  * on it; the percentiles are computed on the reporter's own thread.
@@ -46,6 +50,12 @@ namespace LatencySummary
 
 	/// Frame presented: queue, render, present and total times.
 	void RecordPresented(const FrameTiming &timing, uint64_t present_complete_us);
+
+	/// Time the graphics card spent on one video frame, if it reports it.
+	void RecordGpu(uint64_t gpu_us);
+
+	/// Name of the upscaler in use, or "none". It must be a string literal.
+	void SetUpscaler(const char *name);
 
 	/// Frames lost before decoding (network / decoder), as reported by the decoder.
 	void AddLost(int frames);

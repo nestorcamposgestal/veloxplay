@@ -27,6 +27,9 @@
   </qresource>
   <qresource prefix="/shaders">
     <file alias="FSR.glsl">shaders/FSR.glsl</file>
+    <file alias="MWSR.glsl">shaders/MWSR.glsl</file>
+    <file alias="RCAS.glsl">shaders/RCAS.glsl</file>
+    <file alias="SGSR.glsl">shaders/SGSR.glsl</file>
     <file alias="FSRCNNX_x2_8-0-4-1.glsl">shaders/FSRCNNX_x2_8-0-4-1.glsl</file>
     <file alias="FSRCNNX_x2_16-0-4-1.glsl">shaders/FSRCNNX_x2_16-0-4-1.glsl</file>
   </qresource>

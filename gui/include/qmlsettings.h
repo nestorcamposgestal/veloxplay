@@ -19,6 +19,8 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool logSanitize READ logSanitize WRITE setLogSanitize NOTIFY logSanitizeChanged)
     Q_PROPERTY(bool vSyncEnabled READ vSyncEnabled WRITE setVSyncEnabled NOTIFY vSyncEnabledChanged)
     Q_PROPERTY(bool wifiStreamingMode READ wifiStreamingMode WRITE setWifiStreamingMode NOTIFY wifiStreamingModeChanged)
+    // Sharpness of the picture: 0 to 100, or -1 to leave it to each upscaler
+    Q_PROPERTY(int sharpness READ sharpness WRITE setSharpness NOTIFY sharpnessChanged)
     // 0 Competitive, 1 Balanced, 2 Quality, 3 Custom (StreamProfile)
     Q_PROPERTY(int streamProfile READ streamProfile WRITE setStreamProfile NOTIFY streamProfileChanged)
     Q_PROPERTY(int rumbleHapticsIntensity READ rumbleHapticsIntensity WRITE setRumbleHapticsIntensity NOTIFY rumbleHapticsIntensityChanged)
@@ -212,6 +214,9 @@ public:
     void setVSyncEnabled(bool enabled);
 
     bool wifiStreamingMode() const;
+    int sharpness() const;
+    void setSharpness(int sharpness);
+
     int streamProfile() const;
     void setStreamProfile(int profile);
     void setWifiStreamingMode(bool enabled);
@@ -630,6 +635,7 @@ signals:
     void logSanitizeChanged();
     void vSyncEnabledChanged();
     void wifiStreamingModeChanged();
+    void sharpnessChanged();
     void streamProfileChanged();
     void rumbleHapticsIntensityChanged();
     void buttonsByPositionChanged();

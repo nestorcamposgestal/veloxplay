@@ -108,7 +108,10 @@ enum class PlaceboUpscaler {
 	EwaLanczos4Sharpest,
 	FSR,
 	FSRCNNX8,
-	FSRCNNX16
+	FSRCNNX16,
+	MWSR,
+	SGSR,
+	Automatic // By graphics card and window size
 };
 
 enum class PlaceboDownscaler {
@@ -275,6 +278,9 @@ class Settings : public QObject
 		bool GetVSyncEnabled() const           { return settings.value("settings/vsync", false).toBool(); }
 		void SetVSyncEnabled(bool enabled)     { settings.setValue("settings/vsync", enabled); }
 
+		// How much the picture is sharpened, from 0 to 100, or -1 to leave it to each upscaler
+		int GetSharpness() const { return qBound(-1, settings.value("settings/sharpness", -1).toInt(), 100); }
+		void SetSharpness(int sharpness) { settings.setValue("settings/sharpness", qBound(-1, sharpness, 100)); }
 		StreamProfile GetStreamProfile() const;
 		void SetStreamProfile(StreamProfile profile);
 		static QString StreamProfileName(StreamProfile profile);

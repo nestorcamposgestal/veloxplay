@@ -318,6 +318,11 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             &QmlMainWindow::applyStreamProfile,
             Qt::QueuedConnection);
     connect(settings_qml,
+            &QmlSettings::sharpnessChanged,
+            window,
+            &QmlMainWindow::updateSharpness,
+            Qt::QueuedConnection);
+    connect(settings_qml,
             &QmlSettings::vulkanDeferredSwapChanged,
             window,
             &QmlMainWindow::updateVulkanDeferredSwap,

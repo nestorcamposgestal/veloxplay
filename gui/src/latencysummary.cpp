@@ -23,10 +23,11 @@ enum Stage
 	StageRender,
 	StagePresent,
 	StageTotal,
+	StageGpu,
 	StageCount
 };
 
-const char *const stage_names[StageCount] = { "decode", "queue", "render", "present", "total" };
+const char *const stage_names[StageCount] = { "decode", "queue", "render", "present", "total", "gpu" };
 
 // 10 s at 240 fps is 2400 frames; anything past this in one window is counted but not sampled
 constexpr uint32_t kCapacity = 4096;
@@ -46,6 +47,7 @@ Bank banks[2];
 std::atomic<int> active_bank(0);
 std::atomic<bool> recording(false);
 std::atomic<int> direct_path(-1);
+std::atomic<const char *> upscaler("none");
 
 std::mutex control_mutex;
 std::condition_variable control_cond;
@@ -132,7 +134,7 @@ void report(ChiakiLog *log, Bank &bank, double window_s, bool final_window)
 			stage_names[stage], static_cast<double>(sum) / n / 1000.0,
 			stage_names[stage], values[p95_index] / 1000.0);
 	}
-	append(" lost=%lld replaced=%lld", static_cast<long long>(lost), static_cast<long long>(replaced));
+	append(" upscaler=%s lost=%lld replaced=%lld", upscaler.load(std::memory_order_relaxed), static_cast<long long>(lost), static_cast<long long>(replaced));
 	if(capped)
 		append("%s", " capped=1");
 
@@ -225,6 +227,17 @@ void RecordPresented(const FrameTiming &timing, uint64_t present_complete_us)
 		record(StagePresent, timing.acquire_wait_us + (present_complete_us - timing.render_done_us));
 	if(timing.sample_us && present_complete_us >= timing.sample_us)
 		record(StageTotal, present_complete_us - timing.sample_us);
+}
+
+void RecordGpu(uint64_t gpu_us)
+{
+	if(gpu_us > 0)
+		record(StageGpu, gpu_us);
+}
+
+void SetUpscaler(const char *name)
+{
+	upscaler.store(name, std::memory_order_relaxed);
 }
 
 void AddLost(int frames)
