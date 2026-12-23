@@ -235,7 +235,8 @@ jobs:
           if ($needed.Count -lt 10) { throw "dumpbin did not list the libraries" }
           $outside = $needed | Where-Object { $_ -notin $packed }
           echo "Expected from Windows or the graphics driver: $($outside -join ', ')"
-          $missing = $outside | Where-Object { $_ -in $ours }
+          # The graphics driver installs the Vulkan loader; a copy here would replace it
+          $missing = $outside | Where-Object { $_ -in $ours -and $_ -ne "vulkan-1.dll" }
           if ($missing) { throw "Missing in the package: $($missing -join ', ')" }
 
       - name: Package chiaki-ng
