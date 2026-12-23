@@ -17,6 +17,7 @@ Dialog {
     x: Math.round((root.width - width) / 2)
     y: Math.round((root.height - height) / 2)
     modal: true
+    Material.background: root.theme.surfaceFocused
     Material.roundedScale: Material.MediumScale
     onOpened: label.forceActiveFocus(Qt.TabFocusReason)
     onAccepted: {

@@ -57,6 +57,7 @@ Item {
             right: parent.right
         }
         height: 80
+        background: Rectangle { color: root.theme.surface }
 
         RowLayout {
             anchors {

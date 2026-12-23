@@ -12,17 +12,16 @@ Item {
     readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
     property bool useSeparateStreamSettingsWindows: false
     Material.theme: Material.Dark
-    Material.accent: "#00a7ff"
+    Material.accent: theme.accent
 
+    readonly property Theme theme: Theme {}
+    // Size of a pixel of a 1280x720 window, for the views that fill the window
+    readonly property real unit: Math.max(0.7, Math.min(width / 1280, height / 720))
+
+    // Picture of a button by its place in the group of four: cross is the bottom one, moon the
+    // right one, box the left one and pyramid the top one
     function controllerButton(name) {
-        let type = "deck";
-        for (let i = 0; i < Chiaki.controllers.length; ++i) {
-            if (Chiaki.controllers[i].playStation) {
-                type = "ps";
-                break;
-            }
-        }
-        return "image://svg/button-%1#%2".arg(type).arg(name);
+        return "image://svg/button-pad#" + name;
     }
     function grabInput(item) {
         Chiaki.window.grabInput();
@@ -169,7 +168,7 @@ Item {
 
     function showRendererFallbackDialog(reason) {
         showInfoDialog(qsTr("Renderer Fallback"), Chiaki.window.runtimeRendererBackend === 1
-                       ? qsTr("Vulkan renderer is unavailable and chiaki-ng switched to OpenGL.\n\nReason: %1").arg(reason)
+                       ? qsTr("Vulkan renderer is unavailable and VeloxPlay switched to OpenGL.\n\nReason: %1").arg(reason)
                        : reason);
     }
 
@@ -262,6 +261,8 @@ Item {
         initialItem: mainViewComponent
         font.pixelSize: 20
 
+        // Not an OpacityAnimator: it only ends when the interface is drawn, so a stream that
+        // starts meanwhile would leave its view, menu included, transparent
         replaceEnter: Transition {
             PropertyAnimation {
                 property: "opacity"
@@ -451,7 +452,7 @@ Item {
 
         Timer {
             id: errorHideTimer
-            interval: 2000
+            interval: 4000
         }
     }
 
@@ -463,6 +464,7 @@ Item {
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
         modal: true
+        Material.background: root.theme.surfaceFocused
         Material.roundedScale: Material.MediumScale
         onOpened: infoDialogLabel.forceActiveFocus(Qt.TabFocusReason)
         onClosed: {

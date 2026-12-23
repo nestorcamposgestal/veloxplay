@@ -1,31 +1,35 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
-Rectangle {
+// Shown while a console wakes up, before the session starts
+ConnectionScreen {
     id: view
-    property bool allowClose: false
-    property bool textVisible: false
-    color: "black"
+    property bool stopping: false
+
+    message: qsTr("Waiting for the console")
+    detail: qsTr("Waking it up can take up to a minute")
+    busy: visible && !stopping
 
     function stop() {
-        if (!allowClose)
-            return;
         Chiaki.stopAutoConnect();
         root.showMainView();
     }
 
     function cancel() {
-        if(!allowClose)
+        if (!cancellable)
             return;
-        view.textVisible = false;
-        infoLabel.text = qsTr("Cancelling connection...");
+        cancellable = false;
+        stopping = true;
+        message = qsTr("Cancelling the connection");
+        detail = "";
         failTimer.start();
     }
 
-    Keys.onEscapePressed: view.cancel()
+    onCancelled: cancel()
+    StackView.onActivated: forceActiveFocus(Qt.TabFocusReason)
+    Keys.onEscapePressed: cancel()
 
     Shortcut {
         sequence: "Ctrl+Q"
@@ -34,71 +38,30 @@ Rectangle {
 
     MouseArea {
         anchors.fill: parent
-        enabled: view.allowClose
+        enabled: view.cancellable
         acceptedButtons: Qt.RightButton
         onClicked: view.cancel()
-    }
-
-    Label {
-        id: infoLabel
-        anchors.centerIn: parent
-        opacity: view.allowClose ? 1.0 : 0.0
-        visible: opacity
-        text: qsTr("Waiting for console...")
-
-        Behavior on opacity { NumberAnimation { duration: 250 } }
-    }
-
-    Item {
-        anchors {
-            top: parent.verticalCenter
-            left: parent.left
-            right: parent.right
-            bottom: parent.bottom
-        }
-
-        BusyIndicator {
-            id: spinner
-            anchors.centerIn: parent
-            width: 70
-            height: width
-            running: view.visible
-        }
-        Label {
-            id: closeMessageLabel
-            anchors {
-                topMargin: 30
-                top: spinner.bottom
-                horizontalCenter: spinner.horizontalCenter
-            }
-            opacity: textVisible ? 1.0: 0.0
-            visible: opacity
-            text: qsTr("Press %1 to cancel connection").arg(Chiaki.controllers.length ? (root.controllerButton("circle").includes("deck") ? "B" : "Circle") : "escape or right-click")
-        }
     }
 
     Timer {
         interval: 1500
         running: true
-        onTriggered: {
-            view.allowClose = true
-            view.textVisible = true
-        }
+        onTriggered: view.cancellable = !view.stopping
     }
 
     Timer {
         id: failTimer
         interval: 2000
-        running: false
-        onTriggered: view.stop();
+        onTriggered: view.stop()
     }
 
     Connections {
         target: Chiaki
 
         function onWakeupStartFailed() {
-            view.textVisible = false;
-            infoLabel.text = qsTr("Timed out waiting for console. Exiting...");
+            view.cancellable = false;
+            view.stopping = true;
+            view.errorTitle = qsTr("The console did not answer");
             failTimer.start();
         }
     }

@@ -171,6 +171,9 @@ public slots:
     // Apply the stream profile setting: render preset now, vsync with a new swapchain
     void applyStreamProfile();
     void updateSharpness();
+    // Figures for the menu, since the last call: latency (of the app), gpu and network in ms
+    // (0 if unknown), upscaler, sourceHeight and outputHeight
+    Q_INVOKABLE QVariantMap liveStats();
     // Repeat the last swapchain settings, for the session log (it starts after the first swapchain)
     void logPresentState();
     void updateVulkanDeferredSwap();
@@ -504,6 +507,8 @@ private:
     const struct pl_hook *rcas_rgb_hook = nullptr;
     QAtomicInteger<int> sharpness{-1};
     const char *active_upscaler = nullptr;
+    QAtomicInteger<int> shown_source_height{0};
+    QAtomicInteger<int> shown_output_height{0};
     uint64_t gpu_frame_ns = 0;
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;

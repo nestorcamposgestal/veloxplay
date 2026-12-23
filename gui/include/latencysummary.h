@@ -63,6 +63,15 @@ namespace LatencySummary
 	/// Frames decoded but replaced by a newer one before they were rendered.
 	void AddReplaced(int frames);
 
+	/// Averages since the last call, for the menu. 0 if there were no frames.
+	struct Live
+	{
+		double total_ms = 0.0;
+		double gpu_ms = 0.0;
+		const char *upscaler = "none";
+	};
+	Live TakeLive();
+
 	/// Whether frames go straight to the renderer (direct) or through the libplacebo queue.
 	void SetDirectPath(bool direct);
 }

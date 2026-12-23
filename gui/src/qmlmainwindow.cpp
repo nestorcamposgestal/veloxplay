@@ -171,7 +171,7 @@ public:
         valueFont.setPixelSize(18);
         valueFont.setBold(true);
 
-        bitrateRow = makeRow(tr("Mbps"), QColor(QStringLiteral("#00a7ff")), titleFont, valueFont, bitrateValue);
+        bitrateRow = makeRow(tr("Mbps"), QColor(QStringLiteral("#6e56f8")), titleFont, valueFont, bitrateValue);
         queueRow = makeRow(tr("queue depth avg"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, queueDepthValue);
         pendingRow = makeRow(tr("pending frame age"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, pendingAgeValue);
         packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, packetLossValue);
@@ -2967,9 +2967,9 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
     if(profile.isEmpty())
-        QGuiApplication::setApplicationDisplayName("chiaki-ng");
+        QGuiApplication::setApplicationDisplayName("VeloxPlay");
     else
-        QGuiApplication::setApplicationDisplayName(QString("chiaki-ng:%1").arg(profile));
+        QGuiApplication::setApplicationDisplayName(QString("VeloxPlay:%1").arg(profile));
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
@@ -5120,7 +5120,7 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             // The last launch closed before Vulkan showed a frame, which is how a crash inside the
             // Vulkan driver or a third-party Vulkan layer looks; keep OpenGL until switched back
             settings->SetRenderBackend(RenderBackend::OpenGL);
-            fallbackToOpenGL(tr("chiaki-ng closed while starting Vulkan last time, so it now uses OpenGL. "
+            fallbackToOpenGL(tr("VeloxPlay closed while starting Vulkan last time, so it now uses OpenGL. "
                                 "You can switch back under Settings > Video > Renderer Backend."));
             goto renderer_backend_ready;
         }
@@ -6126,6 +6126,19 @@ void QmlMainWindow::applyStreamProfile()
     updateVSync();
 }
 
+QVariantMap QmlMainWindow::liveStats()
+{
+    const LatencySummary::Live live = LatencySummary::TakeLive();
+    QVariantMap stats;
+    stats[QStringLiteral("latency")] = live.total_ms;
+    stats[QStringLiteral("gpu")] = live.gpu_ms;
+    stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
+    stats[QStringLiteral("upscaler")] = QString::fromLatin1(live.upscaler);
+    stats[QStringLiteral("sourceHeight")] = shown_source_height.loadRelaxed();
+    stats[QStringLiteral("outputHeight")] = shown_output_height.loadRelaxed();
+    return stats;
+}
+
 void QmlMainWindow::updateSharpness()
 {
     sharpness.storeRelaxed(settings->GetSharpness());
@@ -6317,7 +6330,7 @@ void QmlMainWindow::createSwapchain()
             if (surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
                 handleVulkanRendererFallback(
                     tr("Vulkan renderer stalled"),
-                    tr("The Vulkan surface could not recover. Chiaki-ng will relaunch with OpenGL for this run only."),
+                    tr("The Vulkan surface could not recover. VeloxPlay will relaunch with OpenGL for this run only."),
                     tr("Vulkan surface creation failed repeatedly while the window was visible. OpenGL is being used for this launch only."));
             } else {
                 swapchain_recreate_pending.storeRelease(1);
@@ -6837,7 +6850,7 @@ void QmlMainWindow::handleVulkanDeviceLost(const QString &reason)
 {
     handleVulkanRendererFallback(
         tr("Vulkan device lost"),
-        tr("The Vulkan renderer stopped responding. Chiaki-ng will relaunch with OpenGL for this run only.\n\nReason: %1").arg(reason),
+        tr("The Vulkan renderer stopped responding. VeloxPlay will relaunch with OpenGL for this run only.\n\nReason: %1").arg(reason),
         tr("Vulkan device was lost. OpenGL is being used for this launch only. Reason: %1").arg(reason));
 }
 
@@ -7478,7 +7491,7 @@ void QmlMainWindow::render()
             if (surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
                 handleVulkanRendererFallback(
                     tr("Vulkan renderer stalled"),
-                    tr("The Vulkan swapchain could not recover. Chiaki-ng will relaunch with OpenGL for this run only."),
+                    tr("The Vulkan swapchain could not recover. VeloxPlay will relaunch with OpenGL for this run only."),
                     tr("Vulkan swapchain failed repeatedly while the window was visible. OpenGL is being used for this launch only."));
             } else {
                 swapchain_recreate_pending.storeRelease(1);
@@ -8051,6 +8064,8 @@ void QmlMainWindow::render()
                 active_hooks[params.num_hooks++] = rcas_hook;
             }
         }
+        shown_source_height.storeRelaxed(qRound(fabsf(pl_rect_h(hint_frame->crop))));
+        shown_output_height.storeRelaxed(qRound(fabsf(pl_rect_h(target_frame.crop))));
         if (active_upscaler != spatial_hook.name) {
             active_upscaler = spatial_hook.name;
             LatencySummary::SetUpscaler(active_upscaler);

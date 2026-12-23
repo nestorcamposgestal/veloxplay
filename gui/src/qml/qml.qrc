@@ -4,7 +4,10 @@
     <file>Main.qml</file>
     <file>MainView.qml</file>
     <file>StreamView.qml</file>
+    <file>StreamMenu.qml</file>
     <file>StreamMenuWindow.qml</file>
+    <file>ConnectionScreen.qml</file>
+    <file>Theme.qml</file>
     <file>ConfirmDialog.qml</file>
     <file>RemindDialog.qml</file>
     <file>DialogView.qml</file>
@@ -22,9 +25,14 @@
     <file>ControllerMappingDialog.qml</file>
     <file>AutoConnectView.qml</file>
     <file>PsnView.qml</file>
+    <file>controls/Backdrop.qml</file>
+    <file>controls/BarButton.qml</file>
     <file>controls/Button.qml</file>
     <file>controls/CheckBox.qml</file>
     <file>controls/ComboBox.qml</file>
+    <file>controls/ConsoleArt.qml</file>
+    <file>controls/MenuRow.qml</file>
+    <file>controls/PadHint.qml</file>
     <file>controls/RadioButton.qml</file>
     <file>controls/Slider.qml</file>
     <file>controls/TextField.qml</file>

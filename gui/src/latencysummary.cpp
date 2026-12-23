@@ -49,6 +49,10 @@ std::atomic<bool> recording(false);
 std::atomic<int> direct_path(-1);
 std::atomic<const char *> upscaler("none");
 
+// Running sums for TakeLive()
+std::atomic<uint64_t> live_sum[StageCount];
+std::atomic<uint32_t> live_count[StageCount];
+
 std::mutex control_mutex;
 std::condition_variable control_cond;
 bool stop_requested = false;
@@ -69,6 +73,8 @@ void record(Stage stage, uint64_t us)
 {
 	if(!recording.load(std::memory_order_relaxed))
 		return;
+	live_sum[stage].fetch_add(us, std::memory_order_relaxed);
+	live_count[stage].fetch_add(1, std::memory_order_relaxed);
 	Bank &bank = banks[active_bank.load(std::memory_order_acquire)];
 	const uint32_t index = bank.count[stage].fetch_add(1, std::memory_order_relaxed);
 	if(index < kCapacity)
@@ -238,6 +244,20 @@ void RecordGpu(uint64_t gpu_us)
 void SetUpscaler(const char *name)
 {
 	upscaler.store(name, std::memory_order_relaxed);
+}
+
+Live TakeLive()
+{
+	auto take = [](Stage stage) {
+		const uint32_t count = live_count[stage].exchange(0, std::memory_order_relaxed);
+		const uint64_t sum = live_sum[stage].exchange(0, std::memory_order_relaxed);
+		return count ? static_cast<double>(sum) / count / 1000.0 : 0.0;
+	};
+	Live live;
+	live.total_ms = take(StageTotal);
+	live.gpu_ms = take(StageGpu);
+	live.upscaler = upscaler.load(std::memory_order_relaxed);
+	return live;
 }
 
 void AddLost(int frames)
