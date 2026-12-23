@@ -5,6 +5,7 @@
 #include "chiaki/time.h"
 #include "streamsession.h"
 #include "threadpriority.h"
+#include "d3d11backend.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -2204,18 +2205,29 @@ static void placebo_log_cb(void *user, pl_log_level level, const char *msg)
     }
 }
 
+// Undo with pl_unmap_avframe
+static bool map_video_frame(pl_gpu gpu, struct pl_frame *out, const AVFrame *frame, pl_tex *tex, D3D11Backend *d3d11)
+{
+#if defined(Q_OS_WIN)
+    if (d3d11 && frame->format == AV_PIX_FMT_D3D11)
+        return d3d11->mapFrame(out, frame);
+#else
+    Q_UNUSED(d3d11);
+#endif
+    pl_avframe_params av_params = {};
+    av_params.frame = frame;
+    av_params.tex = tex;
+    return pl_map_avframe_ex(gpu, out, &av_params);
+}
+
 static bool map_frame(pl_gpu gpu, pl_tex *tex,
                       const struct pl_source_frame *src,
                       struct pl_frame *out_frame)
 {
     AVFrame *frame = reinterpret_cast<AVFrame *>(src->frame_data);
     QmlMainWindow *q = reinterpret_cast<QmlMainWindow *>(frame->opaque);
-    pl_avframe_params av_params{
-        .frame      = frame,
-        .tex        = tex,};
     const qint64 map_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-    bool ok = pl_map_avframe_ex(gpu, out_frame, &av_params
-    );
+    bool ok = map_video_frame(gpu, out_frame, frame, tex, q ? q->d3d11Backend() : nullptr);
     const qint64 map_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (map_end_us >= map_begin_us && map_end_us - map_begin_us >= 500) {
         CHIAKI_NOISY_DEBUG().nospace()
@@ -2513,6 +2525,10 @@ pl_gpu QmlMainWindow::placeboGpu() const
         return placebo_vulkan->gpu;
     if (placebo_opengl)
         return placebo_opengl->gpu;
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->gpu();
+#endif
     return nullptr;
 }
 
@@ -2565,8 +2581,9 @@ QmlMainWindow::~QmlMainWindow()
     Q_ASSERT(!placebo_swapchain);
 
     // A normal exit isn't a crash, whether or not Vulkan showed a frame or the queued clear ran
-    if (settings && render_backend == RenderBackend::Vulkan) {
+    if (settings && render_backend != RenderBackend::OpenGL) {
         settings->SetVulkanStartupPending(false);
+        settings->SetD3D11StartupPending(false);
         settings->Sync();
     }
 
@@ -2694,9 +2711,13 @@ QmlMainWindow::~QmlMainWindow()
     if (render_backend == RenderBackend::Vulkan) {
         pl_vulkan_destroy(&placebo_vulkan);
         pl_vk_inst_destroy(&placebo_vk_inst);
-    } else {
+    } else if (render_backend == RenderBackend::OpenGL) {
         pl_opengl_destroy(&placebo_opengl);
     }
+#if defined(Q_OS_WIN)
+    delete d3d11;
+    d3d11 = nullptr;
+#endif
     delete qt_vk_inst;
     delete qt_gl_offscreen_surface;
     delete qt_gl_context;
@@ -4800,6 +4821,35 @@ AVBufferRef *QmlMainWindow::vulkanHwDeviceCtx()
     return vulkan_hw_dev_ctx;
 }
 
+AVBufferRef *QmlMainWindow::d3d11HwDeviceCtx()
+{
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->hwDeviceCtx();
+#endif
+    return nullptr;
+}
+
+bool QmlMainWindow::canRenderHwFrame(const AVFrame *frame) const
+{
+    if (!frame || !frame->hw_frames_ctx)
+        return true;
+
+    switch (frame->format) {
+    case AV_PIX_FMT_VULKAN:
+        return render_backend == RenderBackend::Vulkan;
+#if defined(Q_OS_LINUX)
+    case AV_PIX_FMT_VAAPI:
+        return render_backend == RenderBackend::Vulkan;
+#elif defined(Q_OS_WIN)
+    case AV_PIX_FMT_D3D11:
+        return d3d11 && d3d11->ownsFrame(frame);
+#endif
+    default:
+        return false;
+    }
+}
+
 bool QmlMainWindow::makeOpenGLContextCurrent()
 {
     if (!qt_gl_context)
@@ -4848,7 +4898,9 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 {
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
-    setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
+    setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface
+        : render_backend == RenderBackend::D3D11 ? QWindow::Direct3DSurface
+        : QWindow::OpenGLSurface);
     qparams = {};
     qparams.drift_compensation = 1e-3;
     qparams.interpolation_threshold = 0.01;
@@ -4958,6 +5010,44 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         .log_level = detailedVerboseTelemetryEnabled() ? PL_LOG_DEBUG : PL_LOG_INFO,
     };
     placebo_log = pl_log_create(PL_API_VER, &log_params);
+
+    if (render_backend == RenderBackend::D3D11) {
+        QString failure;
+        if (qEnvironmentVariableIsSet("CHIAKI_FORCE_D3D11_FALLBACK")) {
+            failure = qEnvironmentVariable("CHIAKI_FORCE_D3D11_FALLBACK_REASON",
+                tr("Direct3D 11 was turned off for this launch."));
+        } else if (settings->GetD3D11StartupPending()) {
+            // As for Vulkan below: the last launch closed before showing a frame
+            settings->SetRenderBackend(RenderBackend::Vulkan);
+            settings->SetD3D11StartupPending(false);
+            failure = tr("The app closed while starting Direct3D 11 last time, so it now uses Vulkan. "
+                         "You can switch back under Settings > Video > Renderer Backend.");
+        } else {
+#if defined(Q_OS_WIN)
+            settings->SetD3D11StartupPending(true);
+            settings->Sync();
+            QString error;
+            d3d11 = D3D11Backend::create(placebo_log, &error);
+            if (d3d11) {
+                amd_card = d3d11->vendorId() == 0x1002;
+                nvidia_card = d3d11->vendorId() == 0x10de;
+                integrated_gpu = d3d11->integratedGpu();
+            } else {
+                failure = tr("Direct3D 11 could not start, so Vulkan is being used for this launch. Reason: %1").arg(error);
+                settings->SetD3D11StartupPending(false);
+            }
+#else
+            failure = tr("Direct3D 11 is only available on Windows. Vulkan is being used instead.");
+#endif
+        }
+        if (!failure.isEmpty()) {
+            qCWarning(chiakiGui) << "Direct3D 11 renderer not used:" << failure;
+            pending_renderer_fallback_reason = failure;
+            settings->Sync();
+            render_backend = RenderBackend::Vulkan;
+            setSurfaceType(QWindow::VulkanSurface);
+        }
+    }
 
     if (render_backend == RenderBackend::Vulkan) {
         if (qEnvironmentVariableIsSet("CHIAKI_FORCE_VULKAN_FALLBACK")) {
@@ -5090,6 +5180,7 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         vk_funcs.vkGetPhysicalDeviceProperties2(placebo_vulkan->phys_device, &device_props);
         vk_device_props = device_props.properties;
         vk_device_driver_props = driver_props;
+        integrated_gpu = vk_device_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         if(vk_device_props.vendorID == 0x1002)
         {
             amd_card = true;
@@ -5104,7 +5195,7 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         }
 vulkan_setup_done:
         ;
-    } else {
+    } else if (render_backend == RenderBackend::OpenGL) {
         if (!initOpenGLBackend())
             qFatal("Failed initializing OpenGL backend");
     }
@@ -5151,11 +5242,17 @@ renderer_backend_ready:
     quick_render = new RenderControl(this);
 
     QQuickWindow::setDefaultAlphaBuffer(true);
-    QQuickWindow::setGraphicsApi(render_backend == RenderBackend::Vulkan ? QSGRendererInterface::Vulkan : QSGRendererInterface::OpenGL);
+    QQuickWindow::setGraphicsApi(render_backend == RenderBackend::Vulkan ? QSGRendererInterface::Vulkan
+        : render_backend == RenderBackend::D3D11 ? QSGRendererInterface::Direct3D11
+        : QSGRendererInterface::OpenGL);
     quick_window = new QQuickWindow(quick_render);
     if (render_backend == RenderBackend::Vulkan) {
         quick_window->setVulkanInstance(qt_vk_inst);
         quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(placebo_vulkan->phys_device, placebo_vulkan->device, placebo_vulkan->queue_graphics.index));
+#if defined(Q_OS_WIN)
+    } else if (render_backend == RenderBackend::D3D11) {
+        quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(d3d11->device(), d3d11->context()));
+#endif
     } else {
         quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(qt_gl_context));
     }
@@ -5954,6 +6051,14 @@ void QmlMainWindow::updateVSync()
         }
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        // Chosen for each present, so the swapchain stays as it is
+        updateD3D11PresentMode();
+        logPresentState();
+        return;
+    }
+#endif
     if (render_backend != RenderBackend::Vulkan)
         return;
     armQuickNeedSync("updateVSync");
@@ -5975,12 +6080,56 @@ void QmlMainWindow::updateVulkanDeferredSwap()
         scheduleUpdate(true, UpdateRequestReason::VSync);
 }
 
+#if defined(Q_OS_WIN)
+void QmlMainWindow::updateD3D11PresentMode()
+{
+    const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
+    const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
+    const D3D11Backend::PresentMode mode = !vsync_enabled ? D3D11Backend::PresentMode::Immediate
+        : mailbox_allowed ? D3D11Backend::PresentMode::Mailbox
+        : D3D11Backend::PresentMode::Fifo;
+    d3d11->setPresentMode(mode);
+    present_vsync_enabled = mode != D3D11Backend::PresentMode::Immediate;
+
+    QMutexLocker locker(&present_state_mutex);
+    last_present_state = QStringLiteral("backend=d3d11 profile=%1 vsync=%2 mailbox_allowed=%3 selected_mode=%4 tearing_supported=%5 hdr10_surface=%6 %7")
+        .arg(Settings::StreamProfileName(settings->GetStreamProfile()))
+        .arg(vsync_enabled ? 1 : 0)
+        .arg(mailbox_allowed ? 1 : 0)
+        .arg(QLatin1String(D3D11Backend::presentModeName(mode)))
+        .arg(d3d11->tearingSupported() ? 1 : 0)
+        .arg(Settings::GetDisplayHdrSupport())
+        .arg(d3d11_swapchain_state);
+}
+#endif
+
 void QmlMainWindow::createSwapchain()
 {
     Q_ASSERT(QThread::currentThread() == render_thread);
 
     if (placebo_swapchain)
         return;
+
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        QString swapchain_state;
+        placebo_swapchain = d3d11->createSwapchain(reinterpret_cast<HWND>(winId()),
+            QSize(width() * devicePixelRatio(), height() * devicePixelRatio()), &swapchain_state);
+        d3d11_color_hint = {};
+        if (!placebo_swapchain) {
+            handleD3D11Lost(QStringLiteral("The swapchain could not be created"));
+            return;
+        }
+        Settings::SetDisplayHdrSupport(d3d11->displayHdr());
+        {
+            QMutexLocker locker(&present_state_mutex);
+            d3d11_swapchain_state = swapchain_state;
+        }
+        updateD3D11PresentMode();
+        logPresentState();
+        return;
+    }
+#endif
 
     if (render_backend == RenderBackend::OpenGL) {
         if (!makeOpenGLContextCurrent()) {
@@ -6188,6 +6337,10 @@ void QmlMainWindow::destroySwapchain()
         drainDeferredSwaps();
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+        if (d3d11)
+            d3d11->destroySwapchain(&placebo_swapchain);
+#endif
         pl_swapchain_destroy(&placebo_swapchain);
     }
     if (render_backend == RenderBackend::Vulkan)
@@ -6232,6 +6385,10 @@ void QmlMainWindow::resizeSwapchain()
     QSize new_swapchain_size = window_size;
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+        if (d3d11)
+            d3d11->releaseBackBuffers();
+#endif
         pl_swapchain_resize(placebo_swapchain, &new_swapchain_size.rwidth(), &new_swapchain_size.rheight());
     }
 
@@ -6288,6 +6445,19 @@ void QmlMainWindow::resizeSwapchain()
         doneOpenGLContextCurrent();
         return;
     }
+
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        if (quick_tex)
+            d3d11->destroyQuickTexture(&quick_tex);
+        quick_window->setRenderTarget(QQuickRenderTarget());
+        quick_tex = d3d11->createQuickTexture(new_swapchain_size);
+        if (!quick_tex)
+            return;
+        swapchain_size = new_swapchain_size;
+        return;
+    }
+#endif
 
     struct pl_tex_params tex_params = {
         .w = new_swapchain_size.width(),
@@ -6396,6 +6566,21 @@ void QmlMainWindow::beginFrame()
         return;
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        if (!quick_tex)
+            return;
+        // One device context runs everything in order, so there is nothing to wait for
+        quick_window->setRenderTarget(QQuickRenderTarget::fromD3D11Texture(
+            d3d11->quickTexture(),
+            static_cast<uint>(D3D11Backend::quickTextureFormat()),
+            swapchain_size));
+        quick_frame = true;
+        quick_render->beginFrame();
+        return;
+    }
+#endif
+
     if (!quick_tex || !quick_sem || !quick_vk_image)
         return;
     quick_sem_value += 1;
@@ -6492,6 +6677,15 @@ void QmlMainWindow::endFrame()
         return;
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        quick_frame = false;
+        quick_render->endFrame();
+        d3d11->releaseQuickTarget();
+        return;
+    }
+#endif
+
     quick_frame = false;
     const qint64 quick_end_qt_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_render->endFrame();
@@ -6513,13 +6707,27 @@ void QmlMainWindow::endFrame()
 
 void QmlMainWindow::confirmVulkanStartup()
 {
-    if (render_backend != RenderBackend::Vulkan || vulkan_startup_confirmed.fetchAndStoreRelaxed(1) != 0)
+    if (render_backend == RenderBackend::OpenGL || vulkan_startup_confirmed.fetchAndStoreRelaxed(1) != 0)
         return;
     QMetaObject::invokeMethod(this, [this]() {
         settings->SetVulkanStartupPending(false);
+        settings->SetD3D11StartupPending(false);
         settings->Sync();
     }, Qt::QueuedConnection);
 }
+
+#if defined(Q_OS_WIN)
+void QmlMainWindow::handleD3D11Lost(const QString &reason)
+{
+    const QString detail = QStringLiteral("%1 (device status 0x%2)")
+        .arg(reason).arg(static_cast<quint32>(d3d11->deviceStatus()), 8, 16, QLatin1Char('0'));
+    handleRendererLost(
+        tr("Direct3D 11 stopped working"),
+        tr("The Direct3D 11 renderer stopped working. The app will relaunch with Vulkan for this run only.\n\nReason: %1").arg(detail),
+        tr("Direct3D 11 stopped working. Vulkan is being used for this launch only. Reason: %1").arg(detail),
+        QStringLiteral("CHIAKI_FORCE_D3D11_FALLBACK"));
+}
+#endif
 
 void QmlMainWindow::handleVulkanDeviceLost(const QString &reason)
 {
@@ -6533,10 +6741,15 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
 {
     if (render_backend != RenderBackend::Vulkan)
         return;
+    handleRendererLost(title, message, fallback_reason, QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK"));
+}
+
+void QmlMainWindow::handleRendererLost(const QString &title, const QString &message, const QString &fallback_reason, const QString &fallback_env)
+{
     if (vulkan_device_lost.fetchAndStoreRelaxed(1) != 0)
         return;
 
-    qCCritical(chiakiGui) << "Vulkan renderer fallback:" << title << fallback_reason;
+    qCCritical(chiakiGui) << "Renderer fallback:" << title << fallback_reason;
     vulkan_deferred_swap_enabled = false;
     swapchain_recreate_pending.storeRelease(0);
     deferred_present_in_flight.storeRelease(0);
@@ -6547,7 +6760,7 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
     if (buffered_pace_thread)
         buffered_pace_thread->disarm();
 
-    QMetaObject::invokeMethod(this, [this, title, message, fallback_reason]() {
+    QMetaObject::invokeMethod(this, [this, title, message, fallback_reason, fallback_env]() {
         if (backend) {
             QMetaObject::invokeMethod(backend,
                                       "sessionError",
@@ -6561,11 +6774,11 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
         process.setProgram(QCoreApplication::applicationFilePath());
         process.setArguments(QCoreApplication::arguments().mid(1));
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK"), QStringLiteral("1"));
-        env.insert(QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK_REASON"), fallback_reason);
+        env.insert(fallback_env, QStringLiteral("1"));
+        env.insert(fallback_env + QStringLiteral("_REASON"), fallback_reason);
         process.setProcessEnvironment(env);
         if (!process.startDetached())
-            qCCritical(chiakiGui) << "Failed to relaunch with OpenGL after Vulkan renderer failure";
+            qCCritical(chiakiGui) << "Failed to relaunch after the renderer stopped working";
 
         QTimer::singleShot(0, QGuiApplication::instance(), &QGuiApplication::quit);
     }, Qt::QueuedConnection);
@@ -6782,6 +6995,16 @@ void QmlMainWindow::render()
     if (placebo_reset_pending.fetchAndStoreRelaxed(0) != 0)
         resetPlaceboQueue();
 
+#if defined(Q_OS_WIN)
+    if (d3d11 && placebo_swapchain) {
+        // Wait for the display here, before the frame to draw is chosen below: whatever arrives
+        // during the wait is newer and takes its place
+        const qint64 wait_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        d3d11->waitForDisplay();
+        logLatencyStats("d3d11_display_wait", static_cast<qint64>(chiaki_time_now_monotonic_us()) - wait_begin_us);
+    }
+#endif
+
     if (!placebo_swapchain)
     {
         bool scheduled_pending = finalize_render();
@@ -6931,10 +7154,7 @@ void QmlMainWindow::render()
         if (incoming) {
             pl_unmap_avframe(placeboGpu(), &direct_frame);
             direct_frame = {};
-            pl_avframe_params avparams = {};
-            avparams.frame = incoming;
-            avparams.tex = placebo_tex.data();
-            if (!pl_map_avframe_ex(placeboGpu(), &direct_frame, &avparams)) {
+            if (!map_video_frame(placeboGpu(), &direct_frame, incoming, placebo_tex.data(), d3d11)) {
                 qCWarning(chiakiGui) << "Failed to map direct video frame";
                 pl_unmap_avframe(placeboGpu(), &direct_frame);
                 direct_frame = {};
@@ -7125,6 +7345,8 @@ void QmlMainWindow::render()
     struct pl_swapchain_frame sw_frame = {};
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+        if (render_backend == RenderBackend::D3D11 && d3d11_color_hint.transfer != PL_COLOR_TRC_UNKNOWN)
+            pl_swapchain_colorspace_hint(placebo_swapchain, &d3d11_color_hint);
         if (!pl_swapchain_start_frame(placebo_swapchain, &sw_frame)) {
             const bool surface_renderable = isExposed() && width() > 0 && height() > 0;
             const qint64 now_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
@@ -7144,6 +7366,11 @@ void QmlMainWindow::render()
                 << "consecutive_failures=" << failures
                 << "failure_duration_us=" << failure_duration_us
                 << "surface_renderable=" << surface_renderable;
+#if defined(Q_OS_WIN)
+            if (d3d11 && surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
+                handleD3D11Lost(QStringLiteral("The swapchain failed repeatedly"));
+            } else
+#endif
             if (surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
                 handleVulkanRendererFallback(
                     tr("Vulkan renderer stalled"),
@@ -7353,6 +7580,17 @@ void QmlMainWindow::render()
                     logLatencyStats("submit_to_swap", present_swap_begin_us - submit_us);
                 {
                     QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+                    if (d3d11) {
+                        // libplacebo always presents with vsync, so present here instead
+                        const HRESULT hr = d3d11->present();
+                        if (FAILED(hr)) {
+                            qCWarning(chiakiGui).nospace() << "[d3d11] present failed 0x" << Qt::hex << static_cast<quint32>(hr);
+                            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+                                handleD3D11Lost(QStringLiteral("The graphics device was removed or reset"));
+                        }
+                    } else
+#endif
                     pl_swapchain_swap_buffers(placebo_swapchain);
                 }
                 const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
@@ -7478,7 +7716,10 @@ void QmlMainWindow::render()
     }();
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
-        pl_swapchain_colorspace_hint(placebo_swapchain, &hint);
+        if (render_backend == RenderBackend::D3D11)
+            d3d11_color_hint = hint; // can't change with a frame started, so it applies to the next one
+        else
+            pl_swapchain_colorspace_hint(placebo_swapchain, &hint);
     }
     const qint64 render_setup_config_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (render_setup_config_after_us >= render_setup_begin_us) {

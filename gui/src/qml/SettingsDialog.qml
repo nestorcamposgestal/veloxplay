@@ -1028,12 +1028,14 @@ DialogView {
 
                     C.ComboBox {
                         Layout.preferredWidth: 400
-                        model: [qsTr("Vulkan"), qsTr("OpenGL")]
-                        currentIndex: Chiaki.settings.rendererBackend
+                        // Values of RenderBackend, in the order they are listed
+                        readonly property var backends: Qt.platform.os === "windows" ? [0, 2, 1] : [0, 1]
+                        model: backends.map(backend => [qsTr("Vulkan"), qsTr("OpenGL"), qsTr("Direct3D 11")][backend])
+                        currentIndex: backends.indexOf(Chiaki.settings.rendererBackend)
                         onActivated: (index) => {
-                            if (index === Chiaki.settings.rendererBackend)
+                            if (backends[index] === Chiaki.settings.rendererBackend)
                                 return;
-                            Chiaki.settings.rendererBackend = index;
+                            Chiaki.settings.rendererBackend = backends[index];
                             if (Chiaki.settings.restartApplication())
                                 Qt.quit();
                         }

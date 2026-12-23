@@ -89,6 +89,8 @@ if(APPLE)
 	)
 elseif(WIN32)
 	list(APPEND SOURCE_FILES
+		include/d3d11backend.h
+		src/d3d11backend.cpp
 		include/windowsWakeSleep.h
 		src/windowsWakeSleep.cpp
 	)
@@ -148,7 +150,7 @@ if(APPLE)
 	target_link_libraries(chiaki "-framework AVFoundation" "-framework IOKit")
 endif()
 if(WIN32)
-	target_link_libraries(chiaki avrt wlanapi iphlpapi ws2_32)
+	target_link_libraries(chiaki avrt wlanapi iphlpapi ws2_32 d3d11 dxgi dxguid)
 endif()
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")

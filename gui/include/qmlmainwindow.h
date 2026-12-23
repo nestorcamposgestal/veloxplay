@@ -53,6 +53,7 @@ class StatsOverlayWidget;
 class BufferedPlaybackPacerThread;
 class DeferredPresentPacerThread;
 class DeferredSwapThread;
+class D3D11Backend;
 
 class QmlMainWindow : public QWindow
 {
@@ -176,6 +177,11 @@ public slots:
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
 
     AVBufferRef *vulkanHwDeviceCtx();
+    // Device context for D3D11VA on the renderer's own device; null with another renderer
+    AVBufferRef *d3d11HwDeviceCtx();
+    // Whether the renderer can use this hardware frame without copying it to system memory
+    bool canRenderHwFrame(const AVFrame *frame) const;
+    D3D11Backend *d3d11Backend() const { return d3d11; }
 
 signals:
     void hasVideoChanged();
@@ -235,6 +241,10 @@ private:
                                  const LatencySummary::FrameTiming &summary_timing);
     void drainDeferredSwaps();
     void setStreamMaxFPS(unsigned int max_fps);
+#if defined(Q_OS_WIN)
+    void updateD3D11PresentMode();
+    void handleD3D11Lost(const QString &reason);
+#endif
     void createSwapchain();
     void destroySwapchain();
     void resizeSwapchain();
@@ -248,6 +258,7 @@ private:
     void confirmVulkanStartup();
     void handleVulkanDeviceLost(const QString &reason);
     void handleVulkanRendererFallback(const QString &title, const QString &message, const QString &fallback_reason);
+    void handleRendererLost(const QString &title, const QString &message, const QString &fallback_reason, const QString &fallback_env);
     void applyPendingFrame();
     void queuePendingFrameRelease();
     bool applyPendingFrameIfQueueHasCapacity();
@@ -319,6 +330,7 @@ private:
     bool was_maximized = false;
     bool amd_card = false;
     bool nvidia_card = false;
+    bool integrated_gpu = false;
     bool direct_stream = false;
     std::atomic<qint64> queue_pts_origin_cached_us = -1;
     uint64_t next_frame_target_us = 0;
@@ -357,6 +369,9 @@ private:
     pl_vk_inst placebo_vk_inst = {};
     pl_vulkan placebo_vulkan = {};
     pl_opengl placebo_opengl = {};
+    D3D11Backend *d3d11 = nullptr; // Windows only
+    pl_color_space d3d11_color_hint = {};
+    QString d3d11_swapchain_state; // guarded by present_state_mutex
     pl_swapchain placebo_swapchain = {};
     pl_renderer placebo_renderer = {};
     pl_queue placebo_queue = {};

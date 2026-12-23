@@ -700,7 +700,7 @@ int QmlSettings::rendererBackend() const
 void QmlSettings::setRendererBackend(int backend)
 {
     if (backend < static_cast<int>(RenderBackend::Vulkan) ||
-        backend > static_cast<int>(RenderBackend::OpenGL)) {
+        backend > static_cast<int>(RenderBackend::D3D11)) {
         qWarning() << "Ignoring invalid renderer backend value:" << backend;
         return;
     }

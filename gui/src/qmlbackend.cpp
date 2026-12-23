@@ -198,23 +198,6 @@ static inline bool frame_has_planes(const AVFrame *frame)
     return frame->data[0] && planes > 0;
 }
 
-static bool frame_can_use_direct_render(const AVFrame *frame, bool use_opengl_renderer)
-{
-    if (!frame || !frame->hw_frames_ctx)
-        return true;
-
-    switch (frame->format) {
-    case AV_PIX_FMT_VULKAN:
-        return true;
-#ifdef Q_OS_LINUX
-    case AV_PIX_FMT_VAAPI:
-        return !use_opengl_renderer;
-#endif
-    default:
-        return false;
-    }
-}
-
 #define PSN_DEVICES_TRIES 2
 #define MAX_PSN_RECONNECT_TRIES 6
 #define PSN_INTERNET_WAIT_SECONDS 5
@@ -463,7 +446,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     refreshPsnToken();
 }
 
-bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer)
+bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame)
 {
     if (!frame.frame)
         return false;
@@ -474,7 +457,7 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
     if (!frame.frame->hw_frames_ctx)
         return frame_has_planes(frame.frame);
 
-    const bool direct_render = !disable_zero_copy && frame_can_use_direct_render(frame.frame, use_opengl_renderer);
+    const bool direct_render = !disable_zero_copy && window && window->canRenderHwFrame(frame.frame);
     if (direct_render)
         return frame_has_planes(frame.frame);
 
@@ -1002,6 +985,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         session_info.hw_decoder = "auto";
     }
     bool use_opengl_renderer = window && window->runtimeRendererBackend() == static_cast<int>(RenderBackend::OpenGL);
+    const bool use_d3d11_renderer = window && window->runtimeRendererBackend() == static_cast<int>(RenderBackend::D3D11);
     bool prefer_cuda = window && window->nvidiaCard() && availableDecoders.contains("cuda");
     auto fallbackVulkanDecoderForOpenGL = [&]() {
         if (!use_opengl_renderer || session_info.hw_decoder != "vulkan")
@@ -1094,6 +1078,20 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 #endif
     }
     fallbackVulkanDecoderForOpenGL();
+    if (use_d3d11_renderer) {
+        // Vulkan and CUDA frames would have to go through system memory to reach this renderer
+        if ((session_info.hw_decoder == "vulkan" || session_info.hw_decoder == "cuda") && availableDecoders.contains("d3d11va")) {
+            qCInfo(chiakiGui) << "Renderer backend is Direct3D 11, using d3d11va instead of" << session_info.hw_decoder;
+            session_info.hw_decoder = "d3d11va";
+        }
+        if (session_info.hw_decoder == "d3d11va") {
+            session_info.hw_device_ctx = window->d3d11HwDeviceCtx();
+            if (!session_info.hw_device_ctx) {
+                qCInfo(chiakiGui) << "The render device can't decode video, falling back to software decoder";
+                session_info.hw_decoder.clear();
+            }
+        }
+    }
     if (session_info.hw_decoder == "vulkan") {
         session_info.hw_device_ctx = window->vulkanHwDeviceCtx();
         if (!session_info.hw_device_ctx)
@@ -1135,7 +1133,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         return;
     }
 
-    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer]() {
+    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this]() {
         ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
         if (!decoder) {
             qCCritical(chiakiGui) << "Session has no FFmpeg decoder";
@@ -1152,7 +1150,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
             pending_recovered_frame.storeRelaxed(1);
 
         const qint64 prepare_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        if (!prepareFrameForPresentation(frame, use_opengl_renderer))
+        if (!prepareFrameForPresentation(frame))
         {
             av_frame_free(&frame.frame);
             return;

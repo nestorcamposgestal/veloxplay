@@ -793,6 +793,7 @@ void Settings::SetPlaceboPreset(PlaceboPreset preset)
 static const QMap<RenderBackend, QString> render_backend_values = {
 	{ RenderBackend::Vulkan, "vulkan" },
 	{ RenderBackend::OpenGL, "opengl" },
+	{ RenderBackend::D3D11, "d3d11" },
 };
 
 static const RenderBackend render_backend_default = RenderBackend::Vulkan;

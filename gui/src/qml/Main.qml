@@ -168,8 +168,9 @@ Item {
     }
 
     function showRendererFallbackDialog(reason) {
-        showInfoDialog(qsTr("Renderer Fallback"),
-                       qsTr("Vulkan renderer is unavailable and chiaki-ng switched to OpenGL.\n\nReason: %1").arg(reason));
+        showInfoDialog(qsTr("Renderer Fallback"), Chiaki.window.runtimeRendererBackend === 1
+                       ? qsTr("Vulkan renderer is unavailable and chiaki-ng switched to OpenGL.\n\nReason: %1").arg(reason)
+                       : reason);
     }
 
     function showRemindDialog(title, text, remotePlay, callback) {

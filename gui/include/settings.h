@@ -81,7 +81,8 @@ enum class PlaceboPreset {
 
 enum class RenderBackend {
 	Vulkan,
-	OpenGL
+	OpenGL,
+	D3D11 // Windows only
 };
 
 enum class WindowType {
@@ -419,6 +420,8 @@ class Settings : public QObject
 		// crashed inside the Vulkan driver or a Vulkan layer can be told apart on the next one
 		bool GetVulkanStartupPending() const { return settings.value("settings/vulkan_startup_pending", false).toBool(); }
 		void SetVulkanStartupPending(bool pending) { settings.setValue("settings/vulkan_startup_pending", pending); }
+		bool GetD3D11StartupPending() const { return settings.value("settings/d3d11_startup_pending", false).toBool(); }
+		void SetD3D11StartupPending(bool pending) { settings.setValue("settings/d3d11_startup_pending", pending); }
 		void Sync();
 
 		float GetZoomFactor() const;
