@@ -348,7 +348,7 @@ Item {
                         }
                         width: 150 * root.unit
                         height: width
-                        upright: !!(card.host ? card.host.ps5 : true)
+                        upright: card.host?.ps5 ?? true
                         light: card.hostState ? card.hostState.color : root.theme.off
                     }
 

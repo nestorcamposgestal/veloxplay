@@ -69,7 +69,7 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 ### 5. Interfaz de consola
 - [x] Inicio con tarjetas de consola (estado, despertar), pantalla de conexión, menú en partida (latencia, bitrate, pérdida, perfil, nitidez) y ajustes.
 - [x] Todo navegable con mando; animaciones con tipos Animator; nada animado durante la partida. La transición entre pantallas no puede ser un Animator: solo avanza al redibujar y dejaba la partida, menú incluido, transparente.
-- [x] Diseño propio: sin logos, nombres, iconos, sonidos ni tipografía de Sony.
+- [x] Diseño propio: sin logos, nombres, iconos, sonidos ni tipografía de Sony. Los ajustes heredados de chiaki-ng siguen diciendo PS4, PS5 y PSN donde hace falta para elegir el tipo de consola o la cuenta.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
 ### 6. Mac con Metal y MetalFX (aplazada)
