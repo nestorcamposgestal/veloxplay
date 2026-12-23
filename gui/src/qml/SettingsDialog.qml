@@ -2937,7 +2937,7 @@ DialogView {
 
                     C.Button {
                         id: aboutButton
-                        text: qsTr("About %1-ng").arg(Qt.application.name)
+                        text: qsTr("About VeloxPlay")
                         onClicked: aboutDialog.open()
                         Material.roundedScale: Material.SmallScale
                     }
