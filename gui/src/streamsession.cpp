@@ -3,6 +3,9 @@
 #include <streamsession.h>
 #include <threadpriority.h>
 #include <latencysummary.h>
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+#include "rendertest.h"
+#endif
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -761,6 +764,9 @@ StreamSession::~StreamSession()
 	// This prevents crashes from log callbacks during shutdown
 	log.PrepareShutdown();
 
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	delete render_test;
+#endif
 	if(session_started)
 	{
 		// Quitting the app while streaming (Cmd-Q, for one) deletes the session without Stop()
@@ -851,6 +857,17 @@ void StreamSession::Start()
 	if(wifi_streaming)
 		wifi_streaming->Apply(host);
 	LatencySummary::Start(GetChiakiLog());
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	if(!RenderTest::videoFile().isEmpty())
+	{
+		render_test = new RenderTest(chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder, this);
+		connect(render_test, &QThread::finished, this, &StreamSession::Stop);
+		render_test->start();
+		connected = true;
+		emit ConnectedChanged();
+		return;
+	}
+#endif
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -862,6 +879,18 @@ void StreamSession::Start()
 void StreamSession::Stop()
 {
 	mic_active.storeRelaxed(false);
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	if(render_test)
+	{
+		if(!connected)
+			return;
+		render_test->stop();
+		connected = false;
+		emit ConnectedChanged();
+		QMetaObject::invokeMethod(this, [this]() { emit SessionQuit(CHIAKI_QUIT_REASON_STOPPED, QString()); }, Qt::QueuedConnection);
+		return;
+	}
+#endif
 	chiaki_session_stop(&session);
 }
 

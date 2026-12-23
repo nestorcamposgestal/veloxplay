@@ -96,6 +96,10 @@ elseif(WIN32)
 	)
 endif()
 
+if(CHIAKI_ENABLE_RENDER_TEST)
+	list(APPEND SOURCE_FILES include/rendertest.h src/rendertest.cpp)
+endif()
+
 add_executable(chiaki WIN32
 		${RESOURCE_FILES}
 		${SOURCE_FILES}
@@ -107,6 +111,10 @@ target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec F
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 
 target_link_libraries(chiaki chiaki-lib)
+if(CHIAKI_ENABLE_RENDER_TEST)
+	target_link_libraries(chiaki FFMPEG::avformat)
+	target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_RENDER_TEST)
+endif()
 if(CHIAKI_ENABLE_CLI)
 	add_definitions(-DCHIAKI_ENABLE_CLI)
 	target_link_libraries(chiaki chiaki-cli-lib)

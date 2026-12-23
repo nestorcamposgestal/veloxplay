@@ -18,6 +18,9 @@
 #if CHIAKI_GUI_ENABLE_STEAM_SHORTCUT
 #include "steamtools.h"
 #endif
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+#include "rendertest.h"
+#endif
 
 #ifdef CHIAKI_HAVE_WEBENGINE
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
@@ -1144,6 +1147,10 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         LatencySummary::AddLost(frames_lost);
         if (!frame.frame)
             return;
+#if CHIAKI_GUI_ENABLE_RENDER_TEST && defined(Q_OS_WIN)
+        if (window)
+            RenderTest::uploadToD3D11(window->d3d11Backend(), frame.frame);
+#endif
         logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
         logDecoderFramePtsStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frame.pts, frame.duration);
         if (frame.recovered)

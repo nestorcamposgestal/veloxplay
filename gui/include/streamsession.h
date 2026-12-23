@@ -155,6 +155,8 @@ struct MicBuf
 	uint32_t current_byte;
 };
 
+class RenderTest;
+
 class StreamSession : public QObject
 {
 	friend class StreamSessionPrivate;
@@ -171,6 +173,7 @@ class StreamSession : public QObject
 	private:
 		SessionLog log;
 		ChiakiSession session;
+		RenderTest *render_test = nullptr; // Only with CHIAKI_ENABLE_RENDER_TEST
 		ChiakiOpusDecoder opus_decoder;
 		ChiakiOpusEncoder opus_encoder;
 		bool connected;
