@@ -213,6 +213,7 @@ jobs:
           cp "${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin\lcms2.dll" chiaki-ng-Win
           cp "${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin\miniupnpc.dll" chiaki-ng-Win
           cp "${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin\json-c.dll" chiaki-ng-Win
+          cp "${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin\event_core.dll" chiaki-ng-Win
           cp "${{ github.workspace }}\${{ env.dep_folder }}\bin\swresample-*.dll" chiaki-ng-Win
           cp "${{ github.workspace }}\${{ env.dep_folder }}\bin\avcodec-*.dll" chiaki-ng-Win
           cp "${{ github.workspace }}\${{ env.dep_folder }}\bin\avutil-*.dll" chiaki-ng-Win
@@ -221,6 +222,21 @@ jobs:
           cp "${{ github.workspace }}\${{ env.dep_folder }}\bin\shaderc_shared.dll" chiaki-ng-Win
           cp "${{ github.workspace }}\${{ env.dep_folder }}\bin\spirv-cross-c-shared.dll" chiaki-ng-Win
           windeployqt.exe --no-translations --qmldir=gui\src\qml --release chiaki-ng-Win\chiaki.exe
+
+      # A library left out of the package only shows up when the app does not open on another PC
+      - name: Check that the package has every library
+        run: |
+          $files = Get-ChildItem chiaki-ng-Win -Recurse -File | Where-Object { $_.Extension -in ".dll", ".exe" }
+          $packed = $files | ForEach-Object { $_.Name.ToLower() }
+          $ours = @("${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin", "${{ env.dep_folder }}\bin", "build") |
+            ForEach-Object { Get-ChildItem $_ -Recurse -File -Filter *.dll } | ForEach-Object { $_.Name.ToLower() }
+          $needed = $files | ForEach-Object { dumpbin /nologo /dependents $_.FullName } |
+            Select-String -Pattern '^\s+(\S+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() } | Sort-Object -Unique
+          if ($needed.Count -lt 10) { throw "dumpbin did not list the libraries" }
+          $outside = $needed | Where-Object { $_ -notin $packed }
+          echo "Expected from Windows or the graphics driver: $($outside -join ', ')"
+          $missing = $outside | Where-Object { $_ -in $ours }
+          if ($missing) { throw "Missing in the package: $($missing -join ', ')" }
 
       - name: Package chiaki-ng
         run: |
