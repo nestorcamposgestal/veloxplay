@@ -52,6 +52,8 @@ std::atomic<const char *> upscaler("none");
 // Running sums for TakeLive()
 std::atomic<uint64_t> live_sum[StageCount];
 std::atomic<uint32_t> live_count[StageCount];
+// When it was called last; it is only called from the interface
+std::chrono::steady_clock::time_point live_start;
 
 std::mutex control_mutex;
 std::condition_variable control_cond;
@@ -253,7 +255,12 @@ Live TakeLive()
 		const uint64_t sum = live_sum[stage].exchange(0, std::memory_order_relaxed);
 		return count ? static_cast<double>(sum) / count / 1000.0 : 0.0;
 	};
+	const auto now = std::chrono::steady_clock::now();
+	const double elapsed_s = std::chrono::duration<double>(now - live_start).count();
+	live_start = now;
 	Live live;
+	if(elapsed_s > 0)
+		live.fps = live_count[StageTotal].load(std::memory_order_relaxed) / elapsed_s;
 	live.total_ms = take(StageTotal);
 	live.gpu_ms = take(StageGpu);
 	live.upscaler = upscaler.load(std::memory_order_relaxed);

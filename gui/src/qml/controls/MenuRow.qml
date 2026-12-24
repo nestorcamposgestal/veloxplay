@@ -11,6 +11,10 @@ FocusScope {
     // Whether left and right change the value; if not, it is an action
     property bool adjustable: true
     property bool danger: false
+    // Title of the rows below it, that can't be chosen
+    property bool heading: false
+    // What it does, for the menu to show it while this is the current row
+    property string help
 
     signal decreased()
     signal increased()
@@ -18,11 +22,11 @@ FocusScope {
     // Click on the bar, 0 to 1
     signal fractionPicked(real picked)
 
-    readonly property bool menuRow: true
+    readonly property bool menuRow: !heading
 
     width: parent ? parent.width : 0
-    height: visible ? (fraction >= 0 ? 58 : 46) * root.unit : 0
-    activeFocusOnTab: true
+    height: visible ? (fraction >= 0 ? 50 : 41) * root.unit : 0
+    activeFocusOnTab: !heading
 
     Keys.onPressed: (event) => {
         switch (event.key) {
@@ -54,13 +58,15 @@ FocusScope {
     MouseArea {
         id: mouse
         anchors.fill: parent
+        enabled: !row.heading
         hoverEnabled: true
-        onClicked: {
+        onClicked: (event) => {
             row.forceActiveFocus(Qt.MouseFocusReason);
+            const onLeftArrow = event.x > value.x - 10 * root.unit && event.x < value.x + 18 * root.unit;
             if (!row.adjustable)
                 row.activated();
             else if (row.fraction < 0)
-                row.increased();
+                onLeftArrow ? row.decreased() : row.increased();
         }
     }
 
@@ -72,12 +78,13 @@ FocusScope {
             right: value.left
             rightMargin: 8 * root.unit
             verticalCenter: parent.verticalCenter
-            verticalCenterOffset: row.fraction >= 0 ? -8 * root.unit : 0
+            verticalCenterOffset: row.heading ? 8 * root.unit : row.fraction >= 0 ? -8 * root.unit : 0
         }
         elide: Text.ElideRight
         text: row.label
-        color: row.danger && !row.activeFocus ? root.theme.warning : root.theme.text
-        font.pixelSize: 17 * root.unit
+        color: row.heading ? root.theme.textDim : row.danger && !row.activeFocus ? root.theme.warning : root.theme.text
+        font.pixelSize: (row.heading ? 14 : 17) * root.unit
+        font.weight: row.heading ? Font.DemiBold : Font.Normal
     }
 
     Text {
@@ -87,7 +94,7 @@ FocusScope {
             rightMargin: 16 * root.unit
             verticalCenter: labelText.verticalCenter
         }
-        text: row.adjustable && row.fraction < 0 ? "‹  " + row.valueText + "  ›" : row.valueText
+        text: row.adjustable && !row.heading && row.fraction < 0 ? "‹  " + row.valueText + "  ›" : row.valueText
         color: row.activeFocus ? root.theme.text : root.theme.textDim
         font.pixelSize: 17 * root.unit
     }

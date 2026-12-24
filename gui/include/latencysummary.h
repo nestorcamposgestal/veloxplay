@@ -63,9 +63,10 @@ namespace LatencySummary
 	/// Frames decoded but replaced by a newer one before they were rendered.
 	void AddReplaced(int frames);
 
-	/// Averages since the last call, for the menu. 0 if there were no frames.
+	/// Averages since the last call, for the menu and the statistics. 0 if there were no frames.
 	struct Live
 	{
+		double fps = 0.0;
 		double total_ms = 0.0;
 		double gpu_ms = 0.0;
 		const char *upscaler = "none";

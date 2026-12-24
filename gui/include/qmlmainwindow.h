@@ -148,7 +148,7 @@ public:
 
     bool pointerActive() const { return pointer_active; }
     // Where the buttons over the picture are: the mouse is theirs there, and the console's elsewhere
-    Q_INVOKABLE void setPointerAreas(const QVariantList &areas);
+    Q_INVOKABLE void setPointerAreas(QObject *owner, const QVariantList &areas);
 
     bool isStreamWindowAdjustable() { return is_stream_window_adjustable; }
     void setStreamWindowAdjustable(bool adjustable) { is_stream_window_adjustable = adjustable; }
@@ -163,8 +163,6 @@ public:
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     Q_INVOKABLE void setStatsOverlayActive(bool active);
-    // Room to leave at the right of the statistics
-    Q_INVOKABLE void setStatsOverlayInset(int inset);
     Q_INVOKABLE void noteLoadingTransitionComplete();
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
     void armVerbosePlaceboQuietWindow();
@@ -308,6 +306,8 @@ private:
     bool event(QEvent *event) override;
     bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
     void updateDisplayHdr();
+    // Whether a change of the interface can wait for the next picture of the video
+    bool drawInterfaceWithVideo();
     QObject *focusObject() const override;
     void updateQueueDepthAverage(int depth);
     void updatePendingFrameAge(double age);
@@ -370,6 +370,8 @@ private:
     bool pointer_rest_known = false;
     QPoint pointer_rest; // Where the mouse was when the buttons over the picture were hidden
     QList<QRectF> pointer_areas;
+    QPointer<QObject> pointer_areas_owner;
+    QTimer *interface_wait_timer = nullptr;
     QElapsedTimer pointer_last_move;
     QTimer *pointer_idle_timer = nullptr;
     int dropped_frames = 0;

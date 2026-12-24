@@ -69,6 +69,13 @@ ConnectionScreen {
         onClicked: view.stop()
     }
 
+    // Over the area for the right button, so it goes last
+    StreamButtons {
+        anchors.fill: parent
+        shown: Chiaki.window.pointerActive && !view.failed && view.StackView.status === StackView.Active
+        onDisconnectRequested: view.stop()
+    }
+
     Timer {
         id: closeTimer
         interval: 1500

@@ -11,8 +11,6 @@ Window {
     property bool open: false
 
     signal closeRequested()
-    signal displaySettingsRequested()
-    signal rendererSettingsRequested()
     signal disconnectRequested()
 
     visible: open
@@ -48,8 +46,6 @@ Window {
         focus: true
         active: streamMenuWindow.open
         onCloseRequested: streamMenuWindow.closeRequested()
-        onDisplaySettingsRequested: streamMenuWindow.displaySettingsRequested()
-        onRendererSettingsRequested: streamMenuWindow.rendererSettingsRequested()
         onDisconnectRequested: streamMenuWindow.disconnectRequested()
     }
 }

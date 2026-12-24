@@ -43,6 +43,13 @@ ConnectionScreen {
         onClicked: view.cancel()
     }
 
+    // Over the area for the right button, so it goes last
+    StreamButtons {
+        anchors.fill: parent
+        shown: Chiaki.window.pointerActive && !view.failed && view.StackView.status === StackView.Active
+        onDisconnectRequested: view.cancel()
+    }
+
     Timer {
         interval: 1500
         running: true

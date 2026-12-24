@@ -11,14 +11,21 @@ import "controls" as C
 FocusScope {
     id: menu
     property bool active: false
-    property var stats: ({})
+    // Empty for the first page, or one of the lists of PictureOptions.qml
+    property string page: ""
+    readonly property var stats: live.stats
+    readonly property C.MenuList currentList: page ? optionList : mainList
 
     signal closeRequested()
-    signal displaySettingsRequested()
-    signal rendererSettingsRequested()
     signal disconnectRequested()
 
     readonly property var profileNames: [qsTr("Competitive"), qsTr("Balanced"), qsTr("Quality"), qsTr("Custom")]
+    readonly property var hdrModes: [qsTr("Automatic"), qsTr("On"), qsTr("Off")]
+    readonly property var pageNames: ({
+        display: qsTr("Display settings"),
+        renderer: qsTr("Renderer settings"),
+        colorMapping: qsTr("Color mapping")
+    })
     readonly property var presets: [
         { value: ChiakiWindow.VideoPreset.Default, name: qsTr("Default") },
         { value: ChiakiWindow.VideoPreset.HighQuality, name: qsTr("High quality") },
@@ -43,27 +50,29 @@ FocusScope {
     }
 
     function focusFirst() {
-        profileRow.forceActiveFocus(Qt.TabFocusReason);
-        flick.contentY = 0;
+        page = "";
+        mainList.focusFirst();
     }
 
-    function moveFocus(by) {
-        const rows = [];
-        let index = 0;
-        for (let i = 0; i < list.children.length; i++) {
-            const item = list.children[i];
-            if (!item.menuRow || !item.visible)
-                continue;
-            if (item.activeFocus)
-                index = rows.length;
-            rows.push(item);
+    function openPage(name) {
+        page = name;
+        optionList.focusFirst();
+    }
+
+    function back() {
+        switch (page) {
+        case "":
+            closeRequested();
+            break;
+        case "colorMapping":
+            openPage("renderer");
+            break;
+        default: {
+            const row = page === "renderer" ? rendererRow : displayRow;
+            page = "";
+            (row.visible ? row : displayRow).forceActiveFocus(Qt.TabFocusReason);
         }
-        const target = rows[(index + by + rows.length) % rows.length];
-        target.forceActiveFocus(Qt.TabFocusReason);
-        if (target.y < flick.contentY)
-            flick.contentY = target.y;
-        else if (target.y + target.height > flick.contentY + flick.height)
-            flick.contentY = target.y + target.height - flick.height;
+        }
     }
 
     function setPreset(preset) {
@@ -85,23 +94,29 @@ FocusScope {
         return value > 0 ? value.toFixed(1) : "–";
     }
 
-    // All the numbers are read together once a second, instead of following the counters: these
-    // can change with every frame, and each change draws the interface again over the video
-    function refreshStats() {
-        const s = Chiaki.window.liveStats();
-        s.bitrate = Chiaki.session ? Chiaki.session.measuredBitrate : 0;
-        s.loss = Chiaki.session && isFinite(Chiaki.session.averagePacketLoss) ? Chiaki.session.averagePacketLoss * 100 : 0;
-        s.dropped = Chiaki.window.droppedFrames;
-        stats = s;
+    function hdrHelp() {
+        const mode = Chiaki.settings.hdrMode;
+        if (mode === 2)
+            return stats.sourceHdr ? qsTr("Shown without HDR now. The console stops sending it the next time you connect.")
+                                   : qsTr("The console doesn't send HDR.");
+        if (mode === 1 && !stats.sourceHdr)
+            return qsTr("The console sends HDR the next time you connect.");
+        if (stats.sourceHdr)
+            return stats.outputHdr ? qsTr("The console sends HDR and the display shows it.")
+                                   : qsTr("The console sends HDR, but the display has it off, so it is converted.");
+        return Chiaki.settings.streamProfile === 3 ? qsTr("As in the codec of the settings.")
+             : Chiaki.settings.streamProfile === 0 ? qsTr("This profile doesn't use HDR.")
+                                                   : qsTr("This profile uses HDR if it is on in the display. It changes when you connect.");
     }
 
-    onActiveChanged: if (active) refreshStats()
+    LiveStats {
+        id: live
+        active: menu.active
+    }
 
-    Timer {
-        interval: 1000
-        repeat: true
-        running: menu.active
-        onTriggered: menu.refreshStats()
+    PictureOptions {
+        id: pictureOptions
+        onColorMappingRequested: menu.openPage("colorMapping")
     }
 
     component StatTile: Rectangle {
@@ -110,7 +125,7 @@ FocusScope {
         property alias value: valueText.text
         property bool warn: false
         width: (menu.width - 56 * root.unit) / 3
-        height: 58 * root.unit
+        height: 52 * root.unit
         radius: 10 * root.unit
         color: root.theme.surface
 
@@ -119,7 +134,7 @@ FocusScope {
             anchors {
                 top: parent.top
                 left: parent.left
-                topMargin: 7 * root.unit
+                topMargin: 6 * root.unit
                 leftMargin: 10 * root.unit
             }
             color: root.theme.textDim
@@ -131,7 +146,7 @@ FocusScope {
             anchors {
                 bottom: parent.bottom
                 left: parent.left
-                bottomMargin: 6 * root.unit
+                bottomMargin: 4 * root.unit
                 leftMargin: 10 * root.unit
             }
             color: parent.warn ? root.theme.warning : root.theme.text
@@ -151,10 +166,8 @@ FocusScope {
         }
     }
 
-    Keys.onUpPressed: moveFocus(-1)
-    Keys.onDownPressed: moveFocus(1)
     Keys.onMenuPressed: closeRequested()
-    Keys.onEscapePressed: closeRequested()
+    Keys.onEscapePressed: back()
 
     Rectangle {
         anchors.fill: parent
@@ -178,13 +191,16 @@ FocusScope {
             left: parent.left
             right: parent.right
             margins: 20 * root.unit
+            topMargin: 16 * root.unit
         }
-        spacing: 12 * root.unit
+        spacing: 10 * root.unit
 
         Text {
             width: parent.width
             elide: Text.ElideRight
             text: {
+                if (menu.page)
+                    return menu.pageNames[menu.page];
                 if (!Chiaki.session)
                     return "";
                 const host = Chiaki.settings.streamerMode ? qsTr("console") : Chiaki.session.host;
@@ -197,6 +213,7 @@ FocusScope {
         }
 
         Grid {
+            visible: !menu.page
             width: parent.width
             columns: 3
             columnSpacing: 8 * root.unit
@@ -209,7 +226,7 @@ FocusScope {
             }
 
             StatTile {
-                name: qsTr("Network")
+                name: qsTr("Network at start")
                 unit: "ms"
                 value: menu.milliseconds(menu.stats.network)
             }
@@ -234,54 +251,78 @@ FocusScope {
             }
 
             StatTile {
-                name: qsTr("Dropped frames")
+                name: qsTr("Skipped frames")
                 value: menu.stats.dropped ?? 0
                 warn: menu.stats.dropped > 0
             }
         }
 
         Text {
+            visible: !menu.page
             width: parent.width
             elide: Text.ElideRight
             text: {
                 const s = menu.stats;
-                if (!s.sourceHeight)
+                if (!s.sourceHeight || !Chiaki.session || !Chiaki.session.connected)
                     return " ";
-                const size = qsTr("Picture %1p shown at %2p").arg(s.sourceHeight).arg(s.outputHeight);
-                return s.upscaler && s.upscaler !== "none" ? size + " · " + s.upscaler : size;
+                const parts = [qsTr("Picture %1p shown at %2p").arg(s.sourceHeight).arg(s.outputHeight)];
+                if (s.fps > 0)
+                    parts.push(Math.round(s.fps) + " fps");
+                if (s.sourceHdr)
+                    parts.push(s.outputHdr ? "HDR" : qsTr("HDR converted"));
+                if (s.upscaler && s.upscaler !== "none")
+                    parts.push(s.upscaler);
+                return parts.join(" · ");
             }
             color: root.theme.textDim
             font.pixelSize: 13 * root.unit
         }
     }
 
-    Flickable {
-        id: flick
+    Item {
+        id: lists
         anchors {
             top: top.bottom
             left: parent.left
             right: parent.right
-            bottom: hints.top
-            topMargin: 10 * root.unit
+            bottom: helpText.top
+            topMargin: 8 * root.unit
+            bottomMargin: helpText.text ? 8 * root.unit : 0
             leftMargin: 8 * root.unit
             rightMargin: 8 * root.unit
         }
-        clip: true
-        contentWidth: width
-        contentHeight: list.height
-        boundsBehavior: Flickable.StopAtBounds
 
-        Column {
-            id: list
-            width: flick.width
+        C.MenuList {
+            id: optionList
+            anchors.fill: parent
+            visible: menu.page
+            focus: menu.page
+
+            C.OptionRows {
+                options: menu.page ? pictureOptions[menu.page] : []
+            }
+        }
+
+        C.MenuList {
+            id: mainList
+            anchors.fill: parent
+            visible: !menu.page
+            focus: !menu.page
 
             C.MenuRow {
-                id: profileRow
-                focus: true
                 label: qsTr("Profile")
                 valueText: menu.profileNames[Chiaki.settings.streamProfile]
                 onDecreased: Chiaki.settings.streamProfile = (Chiaki.settings.streamProfile + 3) % 4
                 onIncreased: Chiaki.settings.streamProfile = (Chiaki.settings.streamProfile + 1) % 4
+            }
+
+            C.MenuRow {
+                visible: Chiaki.window.runtimeRendererBackend !== 1
+                label: "HDR"
+                valueText: menu.hdrModes[Chiaki.settings.hdrMode]
+                help: menu.hdrHelp()
+                onDecreased: Chiaki.settings.hdrMode = (Chiaki.settings.hdrMode + 2) % 3
+                onIncreased: Chiaki.settings.hdrMode = (Chiaki.settings.hdrMode + 1) % 3
             }
 
             C.MenuRow {
@@ -347,16 +388,18 @@ FocusScope {
             }
 
             C.MenuRow {
+                id: displayRow
                 label: qsTr("Display settings")
                 adjustable: false
-                onActivated: menu.displaySettingsRequested()
+                onActivated: menu.openPage("display")
             }
 
             C.MenuRow {
+                id: rendererRow
                 visible: Chiaki.settings.streamProfile === 3 && Chiaki.window.videoPreset === ChiakiWindow.VideoPreset.Custom
                 label: qsTr("Renderer settings")
                 adjustable: false
-                onActivated: menu.rendererSettingsRequested()
+                onActivated: menu.openPage("renderer")
             }
 
             C.MenuRow {
@@ -368,20 +411,38 @@ FocusScope {
         }
     }
 
+    // What the current row does; it takes its place from the list only when there is something to say
+    Text {
+        id: helpText
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: hints.top
+            leftMargin: 24 * root.unit
+            rightMargin: 20 * root.unit
+            bottomMargin: 6 * root.unit
+        }
+        height: text ? implicitHeight : 0
+        wrapMode: Text.Wrap
+        text: menu.currentList.current ? menu.currentList.current.help : ""
+        color: root.theme.textDim
+        font.pixelSize: 14 * root.unit
+    }
+
     Row {
         id: hints
         anchors {
             left: parent.left
             bottom: parent.bottom
             leftMargin: 10 * root.unit
-            bottomMargin: 12 * root.unit
+            bottomMargin: 8 * root.unit
         }
 
         C.PadHint {
             button: "moon"
             key: "Esc"
-            text: qsTr("Back to the game")
-            onClicked: menu.closeRequested()
+            text: menu.page ? qsTr("Back") : qsTr("Back to the game")
+            onClicked: menu.back()
         }
     }
 }

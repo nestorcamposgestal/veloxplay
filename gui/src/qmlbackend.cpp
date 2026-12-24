@@ -2648,12 +2648,9 @@ QString QmlBackend::openPsnLink()
     return QString(url.toEncoded());
 }
 
-QString QmlBackend::openPlaceboOptionsLink()
+void QmlBackend::openPlaceboOptionsLink()
 {
-    QUrl url = QUrl("https://libplacebo.org/options/");
-    QDesktopServices::openUrl(url);
-    url = psnLoginUrl();
-    return QString(url.toEncoded());
+    QDesktopServices::openUrl(QUrl("https://libplacebo.org/options/"));
 }
 
 bool QmlBackend::checkPsnRedirectURL(const QUrl &url) const

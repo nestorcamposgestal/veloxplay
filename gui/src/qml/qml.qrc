@@ -7,6 +7,8 @@
     <file>StreamButtons.qml</file>
     <file>StreamMenu.qml</file>
     <file>StreamMenuWindow.qml</file>
+    <file>StreamStats.qml</file>
+    <file>LiveStats.qml</file>
     <file>ConnectionScreen.qml</file>
     <file>Theme.qml</file>
     <file>ConfirmDialog.qml</file>
@@ -16,9 +18,8 @@
     <file>RegistDialog.qml</file>
     <file>SteamShortcutDialog.qml</file>
     <file>SettingsDialog.qml</file>
-    <file>DisplaySettingsDialog.qml</file>
-    <file>PlaceboSettingsDialog.qml</file>
-    <file>PlaceboColorMappingDialog.qml</file>
+    <file>OptionsDialog.qml</file>
+    <file>PictureOptions.qml</file>
     <file>ProfileDialog.qml</file>
     <file>ConsolePinDialog.qml</file>
     <file>PSNLoginDialog.qml</file>
@@ -32,7 +33,9 @@
     <file>controls/CheckBox.qml</file>
     <file>controls/ComboBox.qml</file>
     <file>controls/ConsoleArt.qml</file>
+    <file>controls/MenuList.qml</file>
     <file>controls/MenuRow.qml</file>
+    <file>controls/OptionRows.qml</file>
     <file>controls/PadHint.qml</file>
     <file>controls/RadioButton.qml</file>
     <file>controls/SideButton.qml</file>

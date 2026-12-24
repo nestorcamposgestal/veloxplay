@@ -17,14 +17,11 @@ Item {
     property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
     readonly property int menuWidth: Math.round(Math.min(width, 430 * root.unit))
+    // OpenGL draws no interface over the video, so there they are in a window of their own
     readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !menuController.open && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
     property int separateMenuHeight: 0
-    property int separateStatsX: 0
-    property int separateStatsY: 0
-    property int separateStatsWidth: 0
-    property int separateStatsHeight: 0
     property int separateDialogX: 0
     property int separateDialogY: 0
     property bool sessionStopDialogActive: false
@@ -44,11 +41,6 @@ Item {
             item.forceActiveFocus(Qt.TabFocusReason);
     }
 
-    function openMenuSettings(open) {
-        menuController.close();
-        open();
-    }
-
     function disconnect() {
         if (Chiaki.session) {
             Chiaki.window.close();
@@ -66,10 +58,6 @@ Item {
             separateMenuX = Math.round(topLeft.x);
             separateMenuY = Math.round(topLeft.y);
             separateMenuHeight = Math.round(view.height);
-            separateStatsX = Math.round(topLeft.x);
-            separateStatsY = Math.round(topLeft.y);
-            separateStatsWidth = Math.round(view.width);
-            separateStatsHeight = Math.round(view.height);
         }
     }
 
@@ -102,11 +90,11 @@ Item {
     Component.onCompleted: {
         updateSeparateMenuGeometry();
         updateOverlayInteractionActive();
-        Chiaki.window.setStatsOverlayActive(streamStatsVisible);
+        Chiaki.window.setStatsOverlayActive(streamStatsVisible && useSeparateMenuWindow);
     }
     onStreamStatsVisibleChanged: {
         if (Chiaki.window)
-            Chiaki.window.setStatsOverlayActive(streamStatsVisible);
+            Chiaki.window.setStatsOverlayActive(streamStatsVisible && useSeparateMenuWindow);
     }
     onWidthChanged: updateSeparateMenuGeometry()
     onHeightChanged: updateSeparateMenuGeometry()
@@ -245,151 +233,20 @@ Item {
         }
     }
 
-    Component {
-        id: streamStatsContent
-        Item {
-            id: streamStatsContentRoot
-            anchors.fill: parent
-            ColumnLayout {
-                anchors {
-                    right: parent.right
-                    verticalCenter: parent.verticalCenter
-                    rightMargin: 5
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: "Mbps"
-                    font.pixelSize: 18
-                    visible: Chiaki.session ? true : false
-
-                    Label {
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? Chiaki.session.measuredBitrate.toFixed(1) : ""
-                        color: Material.accent
-                        font.bold: true
-                        font.pixelSize: 28
-                    }
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("queue depth avg")
-                    font.pixelSize: 15
-                    opacity: Chiaki.session ? 1 : 0
-                    visible: opacity > 0
-
-
-                    Label {
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? Chiaki.window.queueDepthAverage.toFixed(1) : ""
-                        font.bold: true
-                        color: "#90caf9"
-                        font.pixelSize: 18
-                    }
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("pending frame age")
-                    font.pixelSize: 15
-                    opacity: Chiaki.session ? 1 : 0
-                    visible: opacity > 0
-
-
-                    Label {
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? qsTr("%1 ms").arg((Chiaki.window.pendingFrameAge * 1000.0).toFixed(0)) : ""
-                        font.bold: true
-                        color: "#90caf9"
-                        font.pixelSize: 18
-                    }
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    id: statsPacketLossLabel
-                    text: qsTr("packet loss")
-                    font.pixelSize: 15
-                    opacity: Chiaki.session ? 1 : 0
-                    visible: opacity > 0
-
-
-                    Label {
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
-                        font.bold: true
-                        color: "#ef9a9a"
-                        font.pixelSize: 18
-                    }
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("dropped frames")
-                    font.pixelSize: 15
-                    opacity: Chiaki.session ? 1 : 0
-                    visible: opacity > 0
-
-
-                    Label {
-                        id: statsDroppedFramesLabel
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? Chiaki.window.droppedFrames : ""
-                        color: "#ef9a9a"
-                        font.bold: true
-                        font.pixelSize: 18
-                    }
-                }
-
-                Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("lost frames")
-                    font.pixelSize: 15
-                    opacity: Chiaki.session ? 1 : 0
-                    visible: opacity > 0
-
-
-                    Label {
-                        anchors {
-                            right: parent.left
-                            baseline: parent.baseline
-                            rightMargin: 5
-                        }
-                        text: parent.visible ? ((Chiaki.session && isFinite(Chiaki.session.framesLost)) ? Chiaki.session.framesLost : 0) : ""
-                        color: "#ef9a9a"
-                        font.bold: true
-                        font.pixelSize: 18
-                    }
-                }
-            }
+    StreamStats {
+        anchors {
+            top: parent.top
+            right: parent.right
+            topMargin: 10 * root.unit
+            rightMargin: 12 * root.unit
         }
+        active: streamStatsVisible && !useSeparateMenuWindow
     }
 
     StreamButtons {
         id: streamButtons
         anchors.fill: parent
-        shown: Chiaki.window.pointerActive && !menuController.open && !loadingView.shown
+        shown: Chiaki.window.pointerActive && !menuController.open && !loadingView.failed
         onMenuRequested: menuController.toggle()
         onDisconnectRequested: view.disconnect()
     }
@@ -406,8 +263,6 @@ Item {
         visible: active
         enabled: active
         onCloseRequested: menuController.close()
-        onDisplaySettingsRequested: view.openMenuSettings(() => root.openDisplaySettings())
-        onRendererSettingsRequested: view.openMenuSettings(() => root.openPlaceboSettings())
         onDisconnectRequested: view.disconnect()
     }
 
@@ -420,8 +275,6 @@ Item {
         height: separateMenuHeight > 0 ? separateMenuHeight : view.height
         open: useSeparateMenuWindow && menuController.open
         onCloseRequested: menuController.close()
-        onDisplaySettingsRequested: view.openMenuSettings(() => root.openDisplaySettings())
-        onRendererSettingsRequested: view.openMenuSettings(() => root.openPlaceboSettings())
         onDisconnectRequested: view.disconnect()
     }
 

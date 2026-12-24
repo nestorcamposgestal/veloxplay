@@ -743,7 +743,7 @@ DialogView {
 
                     C.ComboBox {
                         Layout.preferredWidth: 520
-                        model: [qsTr("Competitive (no vsync, minimal filters, SDR)"), qsTr("Balanced (vsync, light upscaler, HDR)"), qsTr("Quality (vsync, best upscaler, deband, HDR)"), qsTr("Custom (the settings below)")]
+                        model: [qsTr("Competitive (no vsync, minimal filters, no HDR)"), qsTr("Balanced (vsync, light upscaler)"), qsTr("Quality (vsync, best upscaler, deband)"), qsTr("Custom (the settings below)")]
                         currentIndex: Chiaki.settings.streamProfile
                         onActivated: (index) => {
                             let vsyncFor = (profile) => profile === 0 ? false : (profile === 3 ? Chiaki.settings.vSyncEnabled : true);
@@ -758,6 +758,24 @@ DialogView {
                     Label {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("(Balanced)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("HDR:")
+                    }
+
+                    C.ComboBox {
+                        Layout.preferredWidth: 520
+                        enabled: Chiaki.window.runtimeRendererBackend !== 1
+                        model: [qsTr("Automatic (only if the display has it on)"), qsTr("On"), qsTr("Off")]
+                        currentIndex: Chiaki.settings.hdrMode
+                        onActivated: (index) => Chiaki.settings.hdrMode = index
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Automatic)")
                     }
 
                     Label {
@@ -924,7 +942,7 @@ DialogView {
                     C.Button {
                         id: customRendererSettings
                         text: qsTr("Open")
-                        onClicked: root.showPlaceboSettingsDialog()
+                        onClicked: root.showOptionsDialog("renderer")
                         Material.roundedScale: Material.SmallScale
                         visible: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                     }
@@ -939,7 +957,7 @@ DialogView {
                     C.Button {
                         id: displaySettings
                         text: qsTr("Open")
-                        onClicked: root.showDisplaySettingsDialog()
+                        onClicked: root.showOptionsDialog("display")
                         Material.roundedScale: Material.SmallScale
                         lastInFocusChain: true
                     }

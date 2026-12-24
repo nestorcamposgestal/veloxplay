@@ -33,11 +33,8 @@ extern "C" {
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QFile>
-#include <QWidget>
 #include <QLabel>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QFrame>
+#include <QPainter>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLFramebufferObject>
@@ -57,6 +54,7 @@ extern "C" {
 #include <QtGlobal>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -109,196 +107,94 @@ private:
     qint64 locked_us = 0;
 };
 
-class StatsOverlayWidget : public QWidget
+// The line of StreamStats.qml in a window over the picture, for the OpenGL renderer, which draws no
+// interface over the video. The other renderers don't use it: a window over a full screen one can
+// make Windows compose both, which adds latency.
+class StatsOverlayWidget : public QLabel
 {
 public:
-    StatsOverlayWidget(QmlMainWindow *owner, QmlBackend *backend)
-        : QWidget(nullptr)
+    explicit StatsOverlayWidget(QmlMainWindow *owner)
+        : QLabel(nullptr)
         , owner(owner)
-        , backend(backend)
     {
-        setObjectName(QStringLiteral("statsOverlayWidget"));
         setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
-        setAutoFillBackground(false);
-
-        auto *outer = new QHBoxLayout(this);
-        outer->setContentsMargins(0, 0, 6, 0);
-        outer->setSpacing(0);
-        outer->addStretch(1);
-
-        auto *panel = new QFrame(this);
-        panel->setObjectName(QStringLiteral("statsPanel"));
-        panel->setStyleSheet(QStringLiteral(
-            "#statsPanel {"
-            "  background: rgba(0, 0, 0, 140);"
-            "  border-radius: 10px;"
-            "}"
-            "QLabel { color: white; }"));
-        panel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
-
-        auto *panelLayout = new QVBoxLayout(panel);
-        panelLayout->setContentsMargins(14, 12, 14, 12);
-        panelLayout->setSpacing(8);
-
-        auto makeRow = [panelLayout](const QString &title, const QColor &valueColor, QFont titleFont, QFont valueFont, QLabel *&valueLabel) {
-            auto *row = new QWidget(panelLayout->parentWidget());
-            auto *rowLayout = new QHBoxLayout(row);
-            rowLayout->setContentsMargins(0, 0, 0, 0);
-            rowLayout->setSpacing(8);
-            auto *titleLabel = new QLabel(title, row);
-            titleLabel->setFont(titleFont);
-            titleLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            titleLabel->setMinimumWidth(110);
-            auto *value = new QLabel(row);
-            value->setFont(valueFont);
-            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            value->setStyleSheet(QStringLiteral("color: %1;").arg(valueColor.name()));
-            value->setTextInteractionFlags(Qt::NoTextInteraction);
-            valueLabel = value;
-            rowLayout->addWidget(titleLabel);
-            rowLayout->addWidget(value, 1);
-            panelLayout->addWidget(row);
-            return row;
-        };
-
-        QFont titleFont;
-        titleFont.setPixelSize(15);
-        QFont valueFont;
-        valueFont.setPixelSize(18);
-        valueFont.setBold(true);
-
-        bitrateRow = makeRow(tr("Mbps"), QColor(QStringLiteral("#6e56f8")), titleFont, valueFont, bitrateValue);
-        queueRow = makeRow(tr("queue depth avg"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, queueDepthValue);
-        pendingRow = makeRow(tr("pending frame age"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, pendingAgeValue);
-        packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, packetLossValue);
-        droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, droppedFramesValue);
-        lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, lostFramesValue);
-
-        outer->addWidget(panel, 0, Qt::AlignRight | Qt::AlignVCenter);
-
-        connect(owner, &QmlMainWindow::queueDepthAverageChanged, this, &StatsOverlayWidget::refresh);
-        connect(owner, &QmlMainWindow::pendingFrameAgeChanged, this, &StatsOverlayWidget::refresh);
-        connect(owner, &QmlMainWindow::droppedFramesChanged, this, &StatsOverlayWidget::refresh);
-        if (backend) {
-            connect(backend, &QmlBackend::sessionChanged, this, [this](StreamSession *s) {
-                setSession(s);
-                refresh();
-            });
-            setSession(backend->qmlSession());
-        }
-        refresh();
+        setTextFormat(Qt::PlainText);
+        setContentsMargins(12, 4, 12, 4);
+        QFont text_font = font();
+        text_font.setPixelSize(14);
+        text_font.setWeight(QFont::DemiBold);
+        setFont(text_font);
+        QPalette colors = palette();
+        colors.setColor(QPalette::WindowText, QColor(0xf2, 0xf5, 0xf8));
+        setPalette(colors);
+        timer.setInterval(1000);
+        connect(&timer, &QTimer::timeout, this, &StatsOverlayWidget::refresh);
     }
 
     void setOverlayVisible(bool visible)
     {
-        if (visible) {
-            updateTransientParent();
-            syncGeometry();
-            refresh();
-            if (!isVisible())
-                show();
-            updateTransientParent();
-            if (owner)
-                owner->requestActivate();
-        } else {
+        if (!visible) {
+            timer.stop();
             if (QWindow *overlay_window = windowHandle())
                 overlay_window->setTransientParent(nullptr);
             hide();
+            return;
         }
-    }
-
-    void setInset(int inset)
-    {
-        layout()->setContentsMargins(0, 0, 6 + inset, 0);
+        owner->liveStats(); // The averages start now
+        timer.start();
+        refresh();
+        if (!isVisible())
+            show();
+        if (QWindow *overlay_window = windowHandle())
+            overlay_window->setTransientParent(owner);
+        owner->requestActivate();
     }
 
     void syncGeometry()
     {
-        if (!owner)
-            return;
-        const QRect g = owner->geometry();
-        if (geometry() != g)
-            setGeometry(g);
+        const QRect window = owner->geometry();
+        const QSize size = sizeHint();
+        setGeometry(QRect(QPoint(window.right() - size.width() - 12, window.top() + 10), size));
     }
 
-    void updateTransientParent()
+protected:
+    void paintEvent(QPaintEvent *event) override
     {
-        if (!owner)
-            return;
-        if (QWindow *overlay_window = windowHandle())
-            overlay_window->setTransientParent(owner);
-    }
-
-    void setSession(StreamSession *session)
-    {
-        if (session == current_session)
-            return;
-        if (current_session)
-            QObject::disconnect(current_session, nullptr, this, nullptr);
-        current_session = session;
-        if (current_session) {
-            connect(current_session, &StreamSession::MeasuredBitrateChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::AveragePacketLossChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::FramesLostChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::ConnectedChanged, this, &StatsOverlayWidget::refresh);
+        {
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0, 0, 0, 144));
+            painter.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
         }
-    }
-
-    void refresh()
-    {
-        StreamSession *session = current_session;
-        const bool hasSession = session != nullptr;
-
-        bitrateRow->setVisible(hasSession);
-        if (hasSession)
-            bitrateValue->setText(QString::number(session->GetMeasuredBitrate(), 'f', 1));
-        else
-            bitrateValue->clear();
-
-        queueRow->setVisible(true);
-        queueDepthValue->setText(QString::number(owner ? owner->queueDepthAverage() : 0.0, 'f', 1));
-        pendingRow->setVisible(true);
-        pendingAgeValue->setText(tr("%1 ms").arg((owner ? owner->pendingFrameAge() : 0.0) * 1000.0, 0, 'f', 0));
-
-        packetLossRow->setVisible(hasSession);
-        if (hasSession) {
-            const double packetLoss = session->GetAveragePacketLoss();
-            packetLossValue->setText(QStringLiteral("%1%").arg((packetLoss * 100.0), 0, 'f', 1));
-        } else {
-            packetLossValue->clear();
-        }
-
-        const int droppedFrames = owner ? owner->droppedFrames() : 0;
-        droppedFramesValue->setText(QString::number(droppedFrames));
-        droppedFramesRow->setVisible(droppedFrames > 0);
-
-        lostFramesRow->setVisible(hasSession);
-        if (hasSession)
-            lostFramesValue->setText(QString::number(session->GetFramesLost()));
-        else
-            lostFramesValue->clear();
+        QLabel::paintEvent(event);
     }
 
 private:
-    QPointer<QmlMainWindow> owner;
-    QPointer<QmlBackend> backend;
-    QPointer<StreamSession> current_session;
-    QWidget *bitrateRow = nullptr;
-    QWidget *queueRow = nullptr;
-    QWidget *pendingRow = nullptr;
-    QWidget *packetLossRow = nullptr;
-    QWidget *droppedFramesRow = nullptr;
-    QWidget *lostFramesRow = nullptr;
-    QLabel *bitrateValue = nullptr;
-    QLabel *queueDepthValue = nullptr;
-    QLabel *pendingAgeValue = nullptr;
-    QLabel *packetLossValue = nullptr;
-    QLabel *droppedFramesValue = nullptr;
-    QLabel *lostFramesValue = nullptr;
+    void refresh()
+    {
+        const QVariantMap stats = owner->liveStats();
+        const auto number = [&stats](const char *name, int decimals) {
+            const double value = stats.value(QLatin1String(name)).toDouble();
+            return value > 0 ? QString::number(value, 'f', decimals) : QStringLiteral("\u2013");
+        };
+        QStringList parts;
+        if (stats.value(QStringLiteral("loss")).toDouble() >= 0.1)
+            parts << tr("%1 % lost").arg(number("loss", 1));
+        if (owner->droppedFrames() > 0)
+            parts << tr("%1 skipped").arg(owner->droppedFrames());
+        parts << number("fps", 0) + QStringLiteral(" fps") << tr("PC %1 ms").arg(number("latency", 1))
+              << number("bitrate", 1) + QStringLiteral(" Mbps");
+        setText(parts.join(QStringLiteral("   ")));
+        syncGeometry();
+    }
+
+    QmlMainWindow *owner;
+    QTimer timer;
 };
 
 class DeferredPresentPacerThread final : public QThread
@@ -2871,8 +2767,12 @@ void QmlMainWindow::releaseInput()
         session->BlockInput(grab_input);
 }
 
-void QmlMainWindow::setPointerAreas(const QVariantList &areas)
+void QmlMainWindow::setPointerAreas(QObject *owner, const QVariantList &areas)
 {
+    // While one screen replaces another both have buttons, and the first one goes away later
+    if (areas.isEmpty() && owner != pointer_areas_owner)
+        return;
+    pointer_areas_owner = areas.isEmpty() ? nullptr : owner;
     pointer_areas.clear();
     for (const QVariant &area : areas)
         pointer_areas.append(area.toRectF());
@@ -2901,8 +2801,6 @@ void QmlMainWindow::setPointerActive(bool active)
 void QmlMainWindow::notePointerMove(const QPoint &position)
 {
     if (!pointer_active) {
-        if (!has_video)
-            return;
         // Windows sends moves without any, and a knock on the desk moves the mouse a bit
         if (!pointer_rest_known) {
             pointer_rest_known = true;
@@ -2929,6 +2827,28 @@ void QmlMainWindow::pointerIdle()
         pointer_idle_timer->start(static_cast<int>(left_ms));
     else
         setPointerActive(false);
+}
+
+bool QmlMainWindow::drawInterfaceWithVideo()
+{
+    // Presenting the same picture again to draw the statistics could make the next one wait, so what
+    // nobody is waiting for is drawn along with it. The timer is for when the video stops.
+    constexpr int WAIT_MS = 50;
+    if (render_backend == RenderBackend::OpenGL || !has_video || !session || pointer_active || grab_input ||
+        overlay_interaction_active.loadRelaxed())
+        return false;
+    if (!interface_wait_timer) {
+        interface_wait_timer = new QTimer(this);
+        interface_wait_timer->setSingleShot(true);
+        interface_wait_timer->setInterval(WAIT_MS);
+        connect(interface_wait_timer, &QTimer::timeout, this, [this]() {
+            if (quick_need_sync.loadRelaxed() || quick_need_render.loadRelaxed())
+                scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+        });
+    }
+    if (!interface_wait_timer->isActive())
+        interface_wait_timer->start();
+    return true;
 }
 
 void QmlMainWindow::requestOverlayUpdate()
@@ -2975,18 +2895,12 @@ void QmlMainWindow::setStatsOverlayActive(bool active)
 {
     const bool previous = stats_overlay_visible;
     stats_overlay_visible = active;
+    if (active && !stats_overlay_widget)
+        stats_overlay_widget = new StatsOverlayWidget(this);
     if (stats_overlay_widget)
         stats_overlay_widget->setOverlayVisible(active);
-    if (active)
-        updateStatsOverlayGeometry();
     if (previous != stats_overlay_visible)
         emit statsOverlayActiveChanged();
-}
-
-void QmlMainWindow::setStatsOverlayInset(int inset)
-{
-    if (stats_overlay_widget)
-        stats_overlay_widget->setInset(inset);
 }
 
 void QmlMainWindow::noteLoadingTransitionComplete()
@@ -2996,7 +2910,7 @@ void QmlMainWindow::noteLoadingTransitionComplete()
 
 void QmlMainWindow::updateStatsOverlayGeometry()
 {
-    if (stats_overlay_widget)
+    if (stats_overlay_widget && stats_overlay_visible)
         stats_overlay_widget->syncGeometry();
 }
 
@@ -5443,7 +5357,6 @@ renderer_backend_ready:
     connect(pointer_idle_timer, &QTimer::timeout, this, &QmlMainWindow::pointerIdle);
 
     backend = new QmlBackend(settings, this);
-    stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
@@ -5584,10 +5497,14 @@ renderer_backend_ready:
 
     connect(quick_render, &QQuickRenderControl::sceneChanged, this, [this]() {
         armQuickNeedSync("sceneChanged");
+        if (drawInterfaceWithVideo())
+            return;
         scheduleUpdate(render_backend != RenderBackend::OpenGL, UpdateRequestReason::SceneChanged);
     });
     connect(quick_render, &QQuickRenderControl::renderRequested, this, [this]() {
         quick_need_render.storeRelaxed(1);
+        if (drawInterfaceWithVideo())
+            return;
         scheduleUpdate(render_backend != RenderBackend::OpenGL, UpdateRequestReason::RenderRequested);
     });
 
@@ -6144,7 +6061,7 @@ void QmlMainWindow::completeStartupVideoVisibility(quint64 generation)
 
     has_video = true;
     startup_first_real_frame_queued_pending_visibility.storeRelease(0);
-    if (!grab_input && settings->GetHideCursor())
+    if (!grab_input && !pointer_active && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     emit hasVideoChanged();
     startup_video_visible_refresh_pending.storeRelease(1);
@@ -6226,9 +6143,14 @@ QVariantMap QmlMainWindow::liveStats()
 {
     const LatencySummary::Live live = LatencySummary::TakeLive();
     QVariantMap stats;
+    stats[QStringLiteral("fps")] = live.fps;
     stats[QStringLiteral("latency")] = live.total_ms;
     stats[QStringLiteral("gpu")] = live.gpu_ms;
     stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
+    stats[QStringLiteral("bitrate")] = session ? session->GetMeasuredBitrate() : 0.0;
+    const double loss = session ? session->GetAveragePacketLoss() * 100.0 : 0.0;
+    stats[QStringLiteral("loss")] = std::isfinite(loss) ? loss : 0.0;
+    stats[QStringLiteral("dropped")] = droppedFrames();
     stats[QStringLiteral("upscaler")] = QString::fromLatin1(live.upscaler);
     stats[QStringLiteral("sourceHeight")] = shown_source_height.loadRelaxed();
     stats[QStringLiteral("sourceHdr")] = shown_source_hdr.loadRelaxed() != 0;
@@ -8393,6 +8315,9 @@ bool QmlMainWindow::event(QEvent *event)
             }
             return true;
         }
+        // Without a session, the screens that connect have the same buttons
+        if (!session && event->type() == QEvent::MouseMove)
+            notePointerMove(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
         QGuiApplication::sendEvent(quick_window, event);
         break;
     case QEvent::MouseButtonDblClick:

@@ -7,42 +7,32 @@ import "controls" as C
 
 // Buttons at both sides of the picture while the mouse moves: the ones of the console at the left
 // and the ones of the app at the right. They stay in the middle of each side because games put
-// their own information in the corners, and only the borders get darker. Nothing is animated.
+// their own information in the corners, and only the borders get darker. The one of the statistics
+// is where these are, at the top right. While it connects there are only the ones of the app.
+// Nothing is animated.
 Item {
     id: buttons
     property bool shown: false
+    // The menu and the statistics belong to the session, which the first screens don't have yet
+    readonly property var session: Chiaki.session
+    readonly property bool connected: session ? session.connected : false
 
     signal menuRequested()
     signal disconnectRequested()
 
     readonly property real sideMargin: 14 * root.unit
     readonly property bool fullscreen: Chiaki.window.visibility === Window.FullScreen
-    readonly property var session: Chiaki.session
 
     visible: shown
 
-    // The mouse belongs to the console everywhere else
-    function updateAreas() {
-        const areas = [];
-        if (shown) {
-            for (const column of [consoleColumn, appColumn]) {
-                const left = column === consoleColumn ? 0 : column.x - sideMargin;
-                areas.push(Qt.rect(left, column.y - sideMargin, column.width + 2 * sideMargin, column.height + 2 * sideMargin));
-            }
-        }
-        Chiaki.window.setPointerAreas(areas);
-        Chiaki.window.setStatsOverlayInset(shown ? Math.round(appColumn.width + sideMargin) : 0);
-    }
+    // Where they are: the mouse belongs to the console everywhere else
+    readonly property var areas: [consoleColumn, appColumn, statsButton].filter((item) => item.visible).map((item) => {
+        const left = item === consoleColumn ? 0 : item.x - sideMargin;
+        return Qt.rect(left, item.y - sideMargin, item.width + 2 * sideMargin, item.height + 2 * sideMargin);
+    })
 
-    onShownChanged: updateAreas()
-    onWidthChanged: updateAreas()
-    onHeightChanged: updateAreas()
-    Component.onDestruction: {
-        if (Chiaki.window) {
-            Chiaki.window.setPointerAreas([]);
-            Chiaki.window.setStatsOverlayInset(0);
-        }
-    }
+    onAreasChanged: Chiaki.window.setPointerAreas(buttons, areas)
+    Component.onDestruction: if (Chiaki.window) Chiaki.window.setPointerAreas(buttons, [])
 
     component Shade: Rectangle {
         property bool atRight: false
@@ -62,7 +52,7 @@ Item {
         onPressedChanged: if (buttons.session) buttons.session.HoldButton(button, pressed)
     }
 
-    Shade {}
+    Shade { visible: consoleColumn.visible }
 
     Shade {
         anchors.right: parent.right
@@ -71,13 +61,13 @@ Item {
 
     Column {
         id: consoleColumn
+        visible: buttons.connected
         anchors {
             left: parent.left
             leftMargin: buttons.sideMargin
             verticalCenter: parent.verticalCenter
         }
         spacing: 10 * root.unit
-        onHeightChanged: buttons.updateAreas()
 
         ConsoleButton {
             text: qsTr("Home (hold it for the home screen)")
@@ -112,7 +102,6 @@ Item {
             verticalCenter: parent.verticalCenter
         }
         spacing: 10 * root.unit
-        onHeightChanged: buttons.updateAreas()
 
         C.SideButton {
             nameAtLeft: true
@@ -123,6 +112,7 @@ Item {
 
         C.SideButton {
             readonly property bool off: buttons.session ? buttons.session.soundOff : false
+            visible: buttons.session ? true : false
             nameAtLeft: true
             text: off ? qsTr("Sound off") : qsTr("Sound %1 % (wheel to change)").arg(Math.round(Chiaki.settings.audioVolume / 1.28))
             picture: off ? "sound-off" : "sound"
@@ -137,7 +127,7 @@ Item {
 
         C.SideButton {
             readonly property bool off: buttons.session ? buttons.session.muted : true
-            visible: buttons.session ? buttons.session.connected : false
+            visible: buttons.connected
             nameAtLeft: true
             text: off ? qsTr("Microphone off") : qsTr("Microphone on")
             picture: off ? "mic-off" : "mic"
@@ -146,14 +136,7 @@ Item {
         }
 
         C.SideButton {
-            nameAtLeft: true
-            text: Chiaki.settings.showStreamStats ? qsTr("Hide statistics") : qsTr("Show statistics")
-            picture: "stats"
-            lit: Chiaki.settings.showStreamStats
-            onClicked: Chiaki.settings.showStreamStats = !Chiaki.settings.showStreamStats
-        }
-
-        C.SideButton {
+            visible: buttons.session ? true : false
             nameAtLeft: true
             text: qsTr("Menu: picture, profile and more")
             picture: "menu"
@@ -162,10 +145,26 @@ Item {
 
         C.SideButton {
             nameAtLeft: true
-            text: qsTr("Disconnect")
+            text: buttons.connected ? qsTr("Disconnect") : qsTr("Cancel the connection")
             picture: "disconnect"
             warn: true
             onClicked: buttons.disconnectRequested()
         }
+    }
+    C.SideButton {
+        id: statsButton
+        visible: buttons.session ? true : false
+        anchors {
+            top: parent.top
+            right: parent.right
+            // Under the line of the statistics, which stays where it is
+            topMargin: 46 * root.unit
+            rightMargin: buttons.sideMargin
+        }
+        nameAtLeft: true
+        text: Chiaki.settings.showStreamStats ? qsTr("Hide statistics") : qsTr("Show statistics")
+        picture: "stats"
+        lit: Chiaki.settings.showStreamStats
+        onClicked: Chiaki.settings.showStreamStats = !Chiaki.settings.showStreamStats
     }
 }
