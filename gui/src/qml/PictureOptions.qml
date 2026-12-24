@@ -75,7 +75,7 @@ QtObject {
         { name: qsTr("Peak brightness"), key: "displayTargetPeak", initial: 0, unit: qsTr("nits"),
           steps: numbers([{ value: 0, name: qsTr("Automatic") }],
                          [80, 100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1200, 1500, 2000, 3000, 4000, 6000, 10000]),
-          help: qsTr("The brightest your display gets. Highlights are fitted to it.") },
+          help: qsTr("The brightest your display gets with HDR. Without HDR leave it in automatic, or the picture gets darker.") },
         { name: qsTr("Contrast"), key: "displayTargetContrast", initial: 0,
           steps: numbers([{ value: 0, name: qsTr("Automatic") }, { value: -1, name: qsTr("Infinite (OLED)") }],
                          [500, 800, 1000, 1200, 1500, 2000, 3000, 5000, 10000, 50000, 100000, 1000000]),
