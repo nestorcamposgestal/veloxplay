@@ -180,6 +180,7 @@ public slots:
     // Apply the stream profile setting: render preset now, vsync with a new swapchain
     void applyStreamProfile();
     void updateSharpness();
+    void updateHdrMode();
     // Figures for the menu, since the last call: latency (of the app), gpu and network in ms
     // (0 if unknown), upscaler, sourceHeight and outputHeight
     Q_INVOKABLE QVariantMap liveStats();
@@ -305,6 +306,8 @@ private:
     void snapshotPendingFrame();
     bool handleShortcut(QKeyEvent *event);
     bool event(QEvent *event) override;
+    bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
+    void updateDisplayHdr();
     QObject *focusObject() const override;
     void updateQueueDepthAverage(int depth);
     void updatePendingFrameAge(double age);
@@ -527,6 +530,10 @@ private:
     const struct pl_hook *rcas_luma_hook = nullptr;
     const struct pl_hook *rcas_rgb_hook = nullptr;
     QAtomicInteger<int> sharpness{-1};
+    QAtomicInteger<int> hdr_off{0}; // The user turned HDR off
+    // For the statistics: whether the picture that arrives and the one on the display have HDR
+    QAtomicInteger<int> shown_source_hdr{0};
+    QAtomicInteger<int> shown_output_hdr{0};
     const char *active_upscaler = nullptr;
     QAtomicInteger<int> shown_source_height{0};
     QAtomicInteger<int> shown_output_height{0};

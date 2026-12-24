@@ -196,6 +196,12 @@ static const QMap<StreamProfile, QString> stream_profile_values = {
 	{ StreamProfile::Custom, "custom" }
 };
 
+static const QMap<HdrMode, QString> hdr_mode_values = {
+	{ HdrMode::Automatic, "automatic" },
+	{ HdrMode::On, "on" },
+	{ HdrMode::Off, "off" }
+};
+
 // Settings from before stream profiles: whoever already changed vsync, the render preset or
 // the PS5 codec keeps exactly that as the Custom profile; everyone else starts on Balanced.
 static void MigrateStreamProfile(QSettings *settings)
@@ -681,19 +687,44 @@ bool Settings::GetEffectiveMailboxAllowed() const
 	return GetStreamProfile() != StreamProfile::Quality;
 }
 
+HdrMode Settings::GetHdrMode() const
+{
+	auto v = settings.value("settings/hdr_mode", hdr_mode_values[HdrMode::Automatic]).toString();
+	return hdr_mode_values.key(v, HdrMode::Automatic);
+}
+
+void Settings::SetHdrMode(HdrMode mode)
+{
+	settings.setValue("settings/hdr_mode", hdr_mode_values[mode]);
+}
+
+QString Settings::HdrModeName(HdrMode mode)
+{
+	return hdr_mode_values.value(mode, QStringLiteral("unknown"));
+}
+
 ChiakiCodec Settings::ApplyStreamProfileToCodec(ChiakiCodec codec) const
 {
 	if(codec == CHIAKI_CODEC_H264)
 		return codec;
+	switch(GetHdrMode())
+	{
+		case HdrMode::On:
+			return clampCodecForBackend(GetRenderBackend(), CHIAKI_CODEC_H265_HDR);
+		case HdrMode::Off:
+			return CHIAKI_CODEC_H265;
+		case HdrMode::Automatic:
+			break;
+	}
 	switch(GetStreamProfile())
 	{
 		case StreamProfile::Competitive:
 			return CHIAKI_CODEC_H265;
 		case StreamProfile::Balanced:
+		case StreamProfile::Quality:
+			// On a display without HDR the picture would have to be converted back, which gains nothing
 			return clampCodecForBackend(GetRenderBackend(),
 				GetDisplayHdrSupport() == 1 ? CHIAKI_CODEC_H265_HDR : CHIAKI_CODEC_H265);
-		case StreamProfile::Quality:
-			return clampCodecForBackend(GetRenderBackend(), CHIAKI_CODEC_H265_HDR);
 		case StreamProfile::Custom:
 			break;
 	}

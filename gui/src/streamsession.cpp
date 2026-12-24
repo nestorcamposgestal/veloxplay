@@ -480,8 +480,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	if(connect_info.wifi_streaming_mode && connect_info.settings)
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
 
-	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
+	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s hdr=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
 		Settings::StreamProfileName(connect_info.stream_profile).toUtf8().constData(),
+		connect_info.settings ? Settings::HdrModeName(connect_info.settings->GetHdrMode()).toUtf8().constData() : "unknown",
 		chiaki_codec_name(connect_info.video_profile.codec),
 		chiaki_codec_name(connect_info.profile_requested_codec),
 		connect_info.display_hdr_support < 0 ? "unknown" : (connect_info.display_hdr_support ? "1" : "0"),

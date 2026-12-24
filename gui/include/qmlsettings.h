@@ -24,6 +24,8 @@ class QmlSettings : public QObject
     Q_PROPERTY(int sharpness READ sharpness WRITE setSharpness NOTIFY sharpnessChanged)
     // 0 Competitive, 1 Balanced, 2 Quality, 3 Custom (StreamProfile)
     Q_PROPERTY(int streamProfile READ streamProfile WRITE setStreamProfile NOTIFY streamProfileChanged)
+    // 0 Automatic, 1 On, 2 Off (HdrMode)
+    Q_PROPERTY(int hdrMode READ hdrMode WRITE setHdrMode NOTIFY hdrModeChanged)
     Q_PROPERTY(int rumbleHapticsIntensity READ rumbleHapticsIntensity WRITE setRumbleHapticsIntensity NOTIFY rumbleHapticsIntensityChanged)
 #ifdef CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
     Q_PROPERTY(bool steamDeckHaptics READ steamDeckHaptics WRITE setSteamDeckHaptics NOTIFY steamDeckHapticsChanged)
@@ -220,6 +222,9 @@ public:
 
     int streamProfile() const;
     void setStreamProfile(int profile);
+
+    int hdrMode() const;
+    void setHdrMode(int mode);
     void setWifiStreamingMode(bool enabled);
 
     int rumbleHapticsIntensity() const;
@@ -641,6 +646,7 @@ signals:
     void wifiStreamingModeChanged();
     void sharpnessChanged();
     void streamProfileChanged();
+    void hdrModeChanged();
     void rumbleHapticsIntensityChanged();
     void buttonsByPositionChanged();
     void allowJoystickBackgroundEventsChanged();

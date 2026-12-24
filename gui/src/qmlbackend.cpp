@@ -322,6 +322,11 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             &QmlMainWindow::applyStreamProfile,
             Qt::QueuedConnection);
     connect(settings_qml,
+            &QmlSettings::hdrModeChanged,
+            window,
+            &QmlMainWindow::updateHdrMode,
+            Qt::QueuedConnection);
+    connect(settings_qml,
             &QmlSettings::sharpnessChanged,
             window,
             &QmlMainWindow::updateSharpness,

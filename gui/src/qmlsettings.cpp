@@ -279,6 +279,19 @@ void QmlSettings::setSharpness(int sharpness)
     emit sharpnessChanged();
 }
 
+int QmlSettings::hdrMode() const
+{
+    return static_cast<int>(settings->GetHdrMode());
+}
+
+void QmlSettings::setHdrMode(int mode)
+{
+    if (mode < static_cast<int>(HdrMode::Automatic) || mode > static_cast<int>(HdrMode::Off) || mode == hdrMode())
+        return;
+    settings->SetHdrMode(static_cast<HdrMode>(mode));
+    emit hdrModeChanged();
+}
+
 int QmlSettings::streamProfile() const
 {
     return static_cast<int>(settings->GetStreamProfile());
@@ -1946,6 +1959,7 @@ void QmlSettings::refreshAllKeys()
     emit wifiStreamingModeChanged();
     emit sharpnessChanged();
     emit streamProfileChanged();
+    emit hdrModeChanged();
     emit hapticOverrideChanged();
     emit rumbleHapticsIntensityChanged();
     emit buttonsByPositionChanged();

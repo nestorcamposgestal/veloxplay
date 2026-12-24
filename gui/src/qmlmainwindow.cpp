@@ -5623,6 +5623,8 @@ renderer_backend_ready:
     this->rcas_rgb_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/RCAS.glsl"),
         { { "@HOOK@", "MAIN" }, { "@COMPONENTS@\n", "" }, { "@LUMA_ONLY@", "0" } });
     sharpness.storeRelaxed(settings->GetSharpness());
+    hdr_off.storeRelaxed(settings->GetHdrMode() == HdrMode::Off ? 1 : 0);
+    connect(this, &QWindow::screenChanged, this, &QmlMainWindow::updateDisplayHdr);
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
@@ -6229,6 +6231,8 @@ QVariantMap QmlMainWindow::liveStats()
     stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
     stats[QStringLiteral("upscaler")] = QString::fromLatin1(live.upscaler);
     stats[QStringLiteral("sourceHeight")] = shown_source_height.loadRelaxed();
+    stats[QStringLiteral("sourceHdr")] = shown_source_hdr.loadRelaxed() != 0;
+    stats[QStringLiteral("outputHdr")] = shown_output_hdr.loadRelaxed() != 0;
     stats[QStringLiteral("outputHeight")] = shown_output_height.loadRelaxed();
     return stats;
 }
@@ -6237,6 +6241,37 @@ void QmlMainWindow::updateSharpness()
 {
     sharpness.storeRelaxed(settings->GetSharpness());
     scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+}
+
+void QmlMainWindow::updateHdrMode()
+{
+    // Off shows the picture without HDR from now on, but the console only starts or stops sending it
+    // with the next session
+    hdr_off.storeRelaxed(settings->GetHdrMode() == HdrMode::Off ? 1 : 0);
+    qCInfo(chiakiGui).noquote() << "[hdr] mode" << Settings::HdrModeName(settings->GetHdrMode());
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+}
+
+void QmlMainWindow::updateDisplayHdr()
+{
+#if defined(Q_OS_WIN)
+    const int hdr = D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId()));
+    if (hdr < 0 || hdr == Settings::GetDisplayHdrSupport())
+        return;
+    qCInfo(chiakiGui) << "[hdr] the display changed, hdr10 =" << hdr;
+    Settings::SetDisplayHdrSupport(hdr);
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+#endif
+}
+
+bool QmlMainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+#if defined(Q_OS_WIN)
+    // Also sent when HDR is turned on or off, which may take a moment to finish
+    if (static_cast<MSG *>(message)->message == WM_DISPLAYCHANGE)
+        QTimer::singleShot(1000, this, &QmlMainWindow::updateDisplayHdr);
+#endif
+    return QWindow::nativeEvent(type, message, result);
 }
 
 void QmlMainWindow::updateVSync()
@@ -6324,7 +6359,7 @@ void QmlMainWindow::createSwapchain()
             handleD3D11Lost(QStringLiteral("The swapchain could not be created"));
             return;
         }
-        Settings::SetDisplayHdrSupport(d3d11->displayHdr());
+        Settings::SetDisplayHdrSupport(D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId())));
         {
             QMutexLocker locker(&present_state_mutex);
             d3d11_swapchain_state = swapchain_state;
@@ -6442,8 +6477,7 @@ void QmlMainWindow::createSwapchain()
     const StreamProfile stream_profile = settings->GetStreamProfile();
     const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
     const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
-    // Whether the surface offers HDR10, for the Balanced profile ("HDR if the display has it").
-    // Windows lists this colour space when HDR is on for the display the window is on.
+    // Whether the surface offers HDR10, for the profiles with HDR if the display has it
     int hdr10_surface = -1;
     if (vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR) {
         uint32_t format_count = 0;
@@ -6459,6 +6493,11 @@ void QmlMainWindow::createSwapchain()
             }
         }
     }
+#if defined(Q_OS_WIN)
+    // Some drivers list it with HDR off in Windows too
+    if (hdr10_surface == 1 && D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId())) == 0)
+        hdr10_surface = 0;
+#endif
     Settings::SetDisplayHdrSupport(hdr10_surface);
     // With vsync, MAILBOX shows the newest finished frame at the next refresh without
     // tearing and without making the renderer wait for a free image, so it has less
@@ -7883,6 +7922,15 @@ void QmlMainWindow::render()
     // old swapchain, so the window hung at launch. Fill in the defaults it inferred before.
     if (hint.primaries == PL_COLOR_PRIM_UNKNOWN && hint.transfer == PL_COLOR_TRC_UNKNOWN)
         pl_color_space_infer(&hint);
+    // Windows accepts an HDR picture for a display with HDR off, and then cuts off all that is brighter
+    // than white, which looks washed out. Asking for the same as with a video without HDR makes
+    // libplacebo convert it instead.
+    bool hdr_output = hdr_off.loadRelaxed() == 0;
+#if defined(Q_OS_WIN)
+    hdr_output = hdr_output && Settings::GetDisplayHdrSupport() != 0;
+#endif
+    if (!hdr_output && pl_color_transfer_is_hdr(hint.transfer))
+        hint = pl_color_space_bt709;
     struct pl_color_space target_csp = sw_frame.color_space;
     if (target_csp.hdr.max_luma <= 0.0f) {
         target_csp.hdr.max_luma = 0.0f;
@@ -8157,6 +8205,14 @@ void QmlMainWindow::render()
                 set_hook_parameter(rcas_hook, "rcas_strength", sharpness_percent / 100.0f);
                 active_hooks[params.num_hooks++] = rcas_hook;
             }
+        }
+        const int source_hdr = pl_color_space_is_hdr(&hint_frame->color) ? 1 : 0;
+        const int output_hdr = pl_color_space_is_hdr(&target_frame.color) ? 1 : 0;
+        if (source_hdr != shown_source_hdr.loadRelaxed() || output_hdr != shown_output_hdr.loadRelaxed()) {
+            shown_source_hdr.storeRelaxed(source_hdr);
+            shown_output_hdr.storeRelaxed(output_hdr);
+            qCInfo(chiakiGui).nospace() << "[hdr] picture=" << source_hdr << " shown=" << output_hdr
+                << " display=" << Settings::GetDisplayHdrSupport() << " off=" << hdr_off.loadRelaxed();
         }
         shown_source_height.storeRelaxed(qRound(fabsf(pl_rect_h(hint_frame->crop))));
         shown_output_height.storeRelaxed(qRound(fabsf(pl_rect_h(target_frame.crop))));

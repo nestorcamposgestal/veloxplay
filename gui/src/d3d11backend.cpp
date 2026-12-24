@@ -333,15 +333,26 @@ void D3D11Backend::releaseBackBuffers()
 	ctx->Flush();
 }
 
-int D3D11Backend::displayHdr() const
+int D3D11Backend::displayHdr(HWND window)
 {
-	ComPtr<IDXGIOutput> output;
-	ComPtr<IDXGIOutput6> output6;
-	DXGI_OUTPUT_DESC1 desc;
-	if(!dxgi_swapchain || FAILED(dxgi_swapchain->GetContainingOutput(&output))
-		|| FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc)))
+	// With a new factory, because the outputs of an older one keep telling how the display was then
+	ComPtr<IDXGIFactory1> current;
+	if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&current))))
 		return -1;
-	return desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? 1 : 0;
+	const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+	ComPtr<IDXGIAdapter1> adapter;
+	for(UINT i = 0; SUCCEEDED(current->EnumAdapters1(i, &adapter)); i++)
+	{
+		ComPtr<IDXGIOutput> output;
+		for(UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, &output)); j++)
+		{
+			ComPtr<IDXGIOutput6> output6;
+			DXGI_OUTPUT_DESC1 desc;
+			if(SUCCEEDED(output.As(&output6)) && SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor == monitor)
+				return desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? 1 : 0;
+		}
+	}
+	return -1;
 }
 
 void D3D11Backend::waitForDisplay()

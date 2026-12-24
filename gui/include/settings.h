@@ -70,6 +70,16 @@ enum class StreamProfile {
 	Custom
 };
 
+/**
+ * Whether the console is asked for HDR. Automatic leaves it to the stream profile, which only asks
+ * for it if the display has it on.
+ */
+enum class HdrMode {
+	Automatic,
+	On,
+	Off
+};
+
 enum class PlaceboPreset {
 	Fast,
 	Default,
@@ -288,9 +298,12 @@ class Settings : public QObject
 		bool GetEffectiveVSyncEnabled() const;
 		/// Whether vsync may use MAILBOX when the surface has it; Quality keeps plain FIFO
 		bool GetEffectiveMailboxAllowed() const;
-		/// PS5 codec after the stream profile turns HDR on or off; H264 stays H264
+		HdrMode GetHdrMode() const;
+		void SetHdrMode(HdrMode mode);
+		static QString HdrModeName(HdrMode mode);
+		/// PS5 codec after the HDR setting and the stream profile turn HDR on or off; H264 stays H264
 		ChiakiCodec ApplyStreamProfileToCodec(ChiakiCodec codec) const;
-		/// Whether the window's Vulkan surface offers HDR10 (ST 2084): -1 unknown, 0 no, 1 yes
+		/// Whether the display of the window has HDR on: -1 unknown, 0 no, 1 yes
 		static void SetDisplayHdrSupport(int support);
 		static int GetDisplayHdrSupport();
 

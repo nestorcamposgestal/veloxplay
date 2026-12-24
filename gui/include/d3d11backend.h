@@ -31,7 +31,8 @@ extern "C" bool chiaki_map_avframe_d3d11(pl_gpu gpu, struct pl_frame *out, const
  * One ID3D11Device for everything: D3D11VA decodes on it, libplacebo renders with it and Qt Quick
  * draws the interface with it, so a decoded frame reaches the screen without leaving the GPU.
  *
- * Except for create(), hwDeviceCtx() and setPresentMode(), use it from the render thread only.
+ * Except for create(), displayHdr(), hwDeviceCtx() and setPresentMode(), use it from the render
+ * thread only.
  */
 class D3D11Backend
 {
@@ -48,6 +49,9 @@ class D3D11Backend
 
 		static D3D11Backend *create(pl_log log, QString *error);
 		static const char *presentModeName(PresentMode mode);
+		// Whether the display the window is on has HDR turned on in Windows; -1 if unknown. It doesn't
+		// need the backend, and it is too slow to ask with every frame.
+		static int displayHdr(HWND window);
 		~D3D11Backend();
 
 		D3D11Backend(const D3D11Backend &) = delete;
@@ -70,9 +74,6 @@ class D3D11Backend
 		void destroySwapchain(pl_swapchain *swapchain);
 		// Drops every reference the context still has to the back buffers, so they can be resized
 		void releaseBackBuffers();
-		// Whether the display the window is on has HDR turned on; -1 if unknown
-		int displayHdr() const;
-
 		void setPresentMode(PresentMode mode) { present_mode.store(mode, std::memory_order_relaxed); }
 		PresentMode presentMode() const { return present_mode.load(std::memory_order_relaxed); }
 		bool tearingSupported() const { return tearing; }
