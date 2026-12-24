@@ -68,6 +68,7 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 
 ### 5. Interfaz de consola
 - [x] Inicio con tarjetas de consola (estado, despertar), pantalla de conexión, menú en partida (latencia, bitrate, pérdida, perfil, nitidez) y ajustes.
+- [x] Botones a los lados al mover el ratón durante la partida, con los bordes algo oscurecidos (`gui/src/qml/StreamButtons.qml`). Izquierda, consola: Home, Share, Options y touchpad, que se mantienen pulsados mientras se mantiene el clic. Derecha, app: pantalla completa, sonido (rueda para el volumen), micrófono, estadísticas, menú y desconectar. Se van solos a los 2,5 s o al hacer clic en la imagen, y sin mover el ratón no cuestan nada. Se quitan en Ajustes → Video.
 - [x] Todo navegable con mando; animaciones con tipos Animator; nada animado durante la partida. La transición entre pantallas no puede ser un Animator: solo avanza al redibujar y dejaba la partida, menú incluido, transparente.
 - [x] Diseño propio: sin logos, nombres, iconos, sonidos ni tipografía de Sony. Los ajustes heredados de chiaki-ng siguen diciendo PS4, PS5 y PSN donde hace falta para elegir el tipo de consola o la cuenta.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.

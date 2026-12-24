@@ -69,6 +69,8 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
+    // The mouse moved a moment ago over the picture of a stream: the buttons at its sides are shown
+    Q_PROPERTY(bool pointerActive READ pointerActive NOTIFY pointerActiveChanged)
 
 public:
     enum class UpdateRequestReason {
@@ -142,6 +144,11 @@ public:
 
     void fullscreenTime();
     void normalTime();
+    Q_INVOKABLE void toggleFullscreen();
+
+    bool pointerActive() const { return pointer_active; }
+    // Where the buttons over the picture are: the mouse is theirs there, and the console's elsewhere
+    Q_INVOKABLE void setPointerAreas(const QVariantList &areas);
 
     bool isStreamWindowAdjustable() { return is_stream_window_adjustable; }
     void setStreamWindowAdjustable(bool adjustable) { is_stream_window_adjustable = adjustable; }
@@ -156,6 +163,8 @@ public:
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     Q_INVOKABLE void setStatsOverlayActive(bool active);
+    // Room to leave at the right of the statistics
+    Q_INVOKABLE void setStatsOverlayInset(int inset);
     Q_INVOKABLE void noteLoadingTransitionComplete();
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
     void armVerbosePlaceboQuietWindow();
@@ -200,6 +209,7 @@ signals:
     void pendingFrameAgeChanged();
     void loadingTransitionCompleteChanged();
     void statsOverlayActiveChanged();
+    void pointerActiveChanged();
 
 private:
     friend class BufferedPlaybackPacerThread;
@@ -220,6 +230,10 @@ private:
     void scheduleBufferedUpdate(UpdateRequestReason reason);
     void updateStatsOverlayGeometry();
     bool statsOverlayActive() const { return stats_overlay_visible; }
+    void setPointerActive(bool active);
+    void notePointerMove(const QPoint &position);
+    void pointerIdle();
+    bool inPointerArea(const QPointF &position) const;
     void armQuickNeedSync(const char *reason);
     void scheduleRenderIfBacklog(UpdateRequestReason reason = UpdateRequestReason::PendingFrame);
     void handleBufferedPlaybackWake(qint64 timer_fire_us);
@@ -348,6 +362,13 @@ private:
     bool keep_video = false;
     RenderBackend render_backend = RenderBackend::Vulkan;
     int grab_input = 0;
+    bool pointer_active = false;
+    bool pointer_pressed_area = false; // The button of the mouse went down on one of the areas
+    bool pointer_rest_known = false;
+    QPoint pointer_rest; // Where the mouse was when the buttons over the picture were hidden
+    QList<QRectF> pointer_areas;
+    QElapsedTimer pointer_last_move;
+    QTimer *pointer_idle_timer = nullptr;
     int dropped_frames = 0;
     bool is_window_adjustable = false;
     bool is_stream_window_adjustable = false;

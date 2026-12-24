@@ -100,6 +100,17 @@ void QmlSettings::setHideCursor(bool enabled)
     emit hideCursorChanged();
 }
 
+bool QmlSettings::streamButtons() const
+{
+    return settings->GetStreamButtons();
+}
+
+void QmlSettings::setStreamButtons(bool enabled)
+{
+    settings->SetStreamButtons(enabled);
+    emit streamButtonsChanged();
+}
+
 bool QmlSettings::showStreamStats() const
 {
     return settings->GetShowStreamStats();
@@ -1921,6 +1932,7 @@ void QmlSettings::refreshAllKeys()
     emit remotePlayAskChanged();
     emit addSteamShortcutAskChanged();
     emit hideCursorChanged();
+    emit streamButtonsChanged();
     emit audioVideoDisabledChanged();
     emit resolutionLocalPS4Changed();
     emit resolutionRemotePS4Changed();

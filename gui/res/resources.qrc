@@ -17,6 +17,19 @@
     <file>l3.svg</file>
     <file>r3.svg</file>
     <file>options.svg</file>
+    <file>stream/fullscreen.svg</file>
+    <file>stream/fullscreen-exit.svg</file>
+    <file>stream/sound.svg</file>
+    <file>stream/sound-off.svg</file>
+    <file>stream/mic.svg</file>
+    <file>stream/mic-off.svg</file>
+    <file>stream/stats.svg</file>
+    <file>stream/menu.svg</file>
+    <file>stream/disconnect.svg</file>
+    <file>stream/home.svg</file>
+    <file>stream/share.svg</file>
+    <file>stream/options.svg</file>
+    <file>stream/touchpad.svg</file>
     <file>steam_hero.png</file>
     <file>steam_icon.png</file>
     <file>steam_landscape.png</file>

@@ -386,6 +386,14 @@ Item {
         }
     }
 
+    StreamButtons {
+        id: streamButtons
+        anchors.fill: parent
+        shown: Chiaki.window.pointerActive && !menuController.open && !loadingView.shown
+        onMenuRequested: menuController.toggle()
+        onDisconnectRequested: view.disconnect()
+    }
+
     StreamMenu {
         id: inlineMenu
         anchors {

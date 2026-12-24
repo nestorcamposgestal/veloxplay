@@ -211,6 +211,11 @@ public:
         }
     }
 
+    void setInset(int inset)
+    {
+        layout()->setContentsMargins(0, 0, 6 + inset, 0);
+    }
+
     void syncGeometry()
     {
         if (!owner)
@@ -2478,6 +2483,12 @@ static constexpr float spatial_upscale_threshold = 1.2f;
 // Up to this output height the automatic choice adds no upscaler of its own
 static constexpr float automatic_upscale_min_height = 1080.5f;
 
+// The buttons at the sides of the picture appear when the mouse moves this much, and go away
+// after this long without moving it
+static constexpr int POINTER_MOVE_PIXELS = 8;
+static constexpr int POINTER_IDLE_MS = 2500;
+static constexpr int POINTER_IDLE_OVER_BUTTONS_MS = 6000;
+
 static bool uses_custom_upscale_hook(PlaceboUpscaler upscaler)
 {
     switch (upscaler) {
@@ -2842,6 +2853,7 @@ void QmlMainWindow::setKeepVideo(bool keep)
 
 void QmlMainWindow::grabInput()
 {
+    setPointerActive(false);
     setCursor(Qt::ArrowCursor);
     grab_input++;
     if (session)
@@ -2857,6 +2869,66 @@ void QmlMainWindow::releaseInput()
         setCursor(Qt::BlankCursor);
     if (session)
         session->BlockInput(grab_input);
+}
+
+void QmlMainWindow::setPointerAreas(const QVariantList &areas)
+{
+    pointer_areas.clear();
+    for (const QVariant &area : areas)
+        pointer_areas.append(area.toRectF());
+}
+
+bool QmlMainWindow::inPointerArea(const QPointF &position) const
+{
+    return pointer_active && std::any_of(pointer_areas.cbegin(), pointer_areas.cend(),
+                                         [&position](const QRectF &area) { return area.contains(position); });
+}
+
+void QmlMainWindow::setPointerActive(bool active)
+{
+    pointer_rest_known = false;
+    pointer_pressed_area = false;
+    if (pointer_active == active)
+        return;
+    pointer_active = active;
+    if (!active)
+        pointer_idle_timer->stop();
+    if (!grab_input && has_video && settings->GetHideCursor())
+        setCursor(active ? Qt::ArrowCursor : Qt::BlankCursor);
+    emit pointerActiveChanged();
+}
+
+void QmlMainWindow::notePointerMove(const QPoint &position)
+{
+    if (!pointer_active) {
+        if (!has_video)
+            return;
+        // Windows sends moves without any, and a knock on the desk moves the mouse a bit
+        if (!pointer_rest_known) {
+            pointer_rest_known = true;
+            pointer_rest = position;
+        }
+        if ((position - pointer_rest).manhattanLength() < POINTER_MOVE_PIXELS || !settings->GetStreamButtons())
+            return;
+        setPointerActive(true);
+        pointer_idle_timer->start(POINTER_IDLE_MS);
+    }
+    // The timer looks at this when it ends, so that a mouse with 1000 moves a second doesn't restart it each time
+    pointer_last_move.start();
+}
+
+void QmlMainWindow::pointerIdle()
+{
+    if (!pointer_active)
+        return;
+    const bool over_buttons = inPointerArea(mapFromGlobal(QCursor::pos()));
+    const qint64 left_ms = (over_buttons ? POINTER_IDLE_OVER_BUTTONS_MS : POINTER_IDLE_MS) - pointer_last_move.elapsed();
+    if (pointer_pressed_area)
+        pointer_idle_timer->start(POINTER_IDLE_MS);
+    else if (left_ms > 0)
+        pointer_idle_timer->start(static_cast<int>(left_ms));
+    else
+        setPointerActive(false);
 }
 
 void QmlMainWindow::requestOverlayUpdate()
@@ -2909,6 +2981,12 @@ void QmlMainWindow::setStatsOverlayActive(bool active)
         updateStatsOverlayGeometry();
     if (previous != stats_overlay_visible)
         emit statsOverlayActiveChanged();
+}
+
+void QmlMainWindow::setStatsOverlayInset(int inset)
+{
+    if (stats_overlay_widget)
+        stats_overlay_widget->setInset(inset);
 }
 
 void QmlMainWindow::noteLoadingTransitionComplete()
@@ -5360,6 +5438,10 @@ renderer_backend_ready:
         qml_engine->setIncubationController(quick_window->incubationController());
     connect(qml_engine, &QQmlEngine::quit, this, &QWindow::close);
 
+    pointer_idle_timer = new QTimer(this);
+    pointer_idle_timer->setSingleShot(true);
+    connect(pointer_idle_timer, &QTimer::timeout, this, &QmlMainWindow::pointerIdle);
+
     backend = new QmlBackend(settings, this);
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
@@ -5368,6 +5450,7 @@ renderer_backend_ready:
         session = s;
         stream_session_active.storeRelease(s ? 1 : 0);
         startup_video_visible_generation.fetchAndAddRelaxed(1);
+        setPointerActive(false);
         grab_input = 0;
         if (session)
             session->BlockInput(0);
@@ -5598,6 +5681,15 @@ void QmlMainWindow::fullscreenTime()
         was_maximized = false;
     showFullScreen();
 }
+
+void QmlMainWindow::toggleFullscreen()
+{
+    if (windowState() != Qt::WindowFullScreen)
+        fullscreenTime();
+    else
+        normalTime();
+}
+
 void QmlMainWindow::update()
 {
     Q_ASSERT(QThread::currentThread() == QGuiApplication::instance()->thread());
@@ -8160,10 +8252,7 @@ bool QmlMainWindow::handleShortcut(QKeyEvent *event)
     if (event->modifiers() == Qt::NoModifier) {
         switch (event->key()) {
         case Qt::Key_F11:
-            if (windowState() != Qt::WindowFullScreen)
-                fullscreenTime();
-            else
-                normalTime();
+            toggleFullscreen();
             return true;
         default:
             break;
@@ -8218,12 +8307,32 @@ bool QmlMainWindow::event(QEvent *event)
         if (static_cast<QMouseEvent*>(event)->source() != Qt::MouseEventNotSynthesized)
             return true;
         if (session && !grab_input) {
-            if (event->type() == QEvent::MouseMove)
-                session->HandleMouseMoveEvent(static_cast<QMouseEvent*>(event), width(), height());
-            else if (event->type() == QEvent::MouseButtonPress)
-                session->HandleMousePressEvent(static_cast<QMouseEvent*>(event));
-            else if (event->type() == QEvent::MouseButtonRelease)
-                session->HandleMouseReleaseEvent(static_cast<QMouseEvent*>(event));
+            auto *mouse_event = static_cast<QMouseEvent*>(event);
+            if (event->type() == QEvent::MouseMove) {
+                // A move with a button down is a gesture on the touchpad of the console
+                if (pointer_pressed_area || mouse_event->buttons() == Qt::NoButton) {
+                    notePointerMove(mouse_event->globalPosition().toPoint());
+                    if (pointer_active)
+                        QGuiApplication::sendEvent(quick_window, event);
+                }
+                if (!pointer_pressed_area)
+                    session->HandleMouseMoveEvent(mouse_event, width(), height());
+            } else if (event->type() == QEvent::MouseButtonPress) {
+                if (pointer_pressed_area || inPointerArea(mouse_event->position())) {
+                    pointer_pressed_area = true;
+                    QGuiApplication::sendEvent(quick_window, event);
+                    return true;
+                }
+                setPointerActive(false);
+                session->HandleMousePressEvent(mouse_event);
+            } else if (pointer_pressed_area) {
+                // First, because the button may hide all of them, open the menu or end the session
+                pointer_pressed_area = mouse_event->buttons() != Qt::NoButton;
+                pointer_last_move.start();
+                QGuiApplication::sendEvent(quick_window, event);
+            } else {
+                session->HandleMouseReleaseEvent(mouse_event);
+            }
             return true;
         }
         QGuiApplication::sendEvent(quick_window, event);
@@ -8231,12 +8340,19 @@ bool QmlMainWindow::event(QEvent *event)
     case QEvent::MouseButtonDblClick:
         if(!settings->GetFullscreenDoubleClickEnabled())
             break;
-        if (session && !grab_input) {
-            if (windowState() != Qt::WindowFullScreen)
-                fullscreenTime();
-            else
-                normalTime();
-        }
+        if (session && !grab_input && !pointer_pressed_area)
+            toggleFullscreen();
+        break;
+    case QEvent::Wheel:
+        // During a stream it is only of use over the buttons at the sides of the picture
+        if (session && !grab_input && !inPointerArea(static_cast<QWheelEvent*>(event)->position()))
+            break;
+        pointer_last_move.start();
+        QGuiApplication::sendEvent(quick_window, event);
+        return true;
+    case QEvent::Leave:
+        if (pointer_active && !pointer_pressed_area)
+            setPointerActive(false);
         break;
     case QEvent::KeyPress:
         if (handleShortcut(static_cast<QKeyEvent*>(event)))

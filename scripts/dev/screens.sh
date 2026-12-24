@@ -1,6 +1,7 @@
 #!/bin/bash
 # screens.sh <prefix> "<width> <height>" [keys...]: opens the app and saves <prefix>-0.png, then
 # presses the keys of each argument ("Down+Return", "ctrl_o", "wait2") and saves one more picture.
+# "mouse640x360" moves the mouse, "click" clicks and "click4" or "click5" turn its wheel.
 # ARGS has the arguments of the app, XENV its environment variables, and SETTLE the seconds before
 # the first picture. It ends by printing the QML warnings.
 D=$(cd "$(dirname "$0")" && pwd); OUT=$1; SIZE=$2; shift 2; export DISPLAY="${DISPLAY:-:78}"
@@ -15,7 +16,11 @@ shot 0; n=0
 for keys in "$@"; do
 	n=$((n+1))
 	for key in ${keys//+/ }; do
-		case $key in wait*) sleep "${key#wait}";; *) xdotool key "${key//_/+}";; esac
+		case $key in
+			wait*) sleep "${key#wait}";;
+			mouse*) xy=${key#mouse}; xdotool mousemove "${xy%x*}" "${xy#*x}";;
+			click*) b=${key#click}; xdotool mousedown "${b:-1}" sleep 0.1 mouseup "${b:-1}";;
+			*) xdotool key "${key//_/+}";; esac
 		sleep 0.25
 	done
 	sleep 0.7; shot $n

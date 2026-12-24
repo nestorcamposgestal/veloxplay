@@ -4,6 +4,7 @@
     <file>Main.qml</file>
     <file>MainView.qml</file>
     <file>StreamView.qml</file>
+    <file>StreamButtons.qml</file>
     <file>StreamMenu.qml</file>
     <file>StreamMenuWindow.qml</file>
     <file>ConnectionScreen.qml</file>
@@ -34,6 +35,7 @@
     <file>controls/MenuRow.qml</file>
     <file>controls/PadHint.qml</file>
     <file>controls/RadioButton.qml</file>
+    <file>controls/SideButton.qml</file>
     <file>controls/Slider.qml</file>
     <file>controls/TextField.qml</file>
   </qresource>

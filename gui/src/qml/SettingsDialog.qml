@@ -724,6 +724,20 @@ DialogView {
 
                     Label {
                         Layout.alignment: Qt.AlignRight
+                        text: qsTr("Buttons when Moving the Mouse during Stream")
+                    }
+                    C.CheckBox {
+                        checked: Chiaki.settings.streamButtons
+                        onToggled: Chiaki.settings.streamButtons = !Chiaki.settings.streamButtons
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Checked)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
                         text: qsTr("Stream Profile:")
                     }
 

@@ -956,6 +956,21 @@ void StreamSession::GoHome()
 	chiaki_session_go_home(&session);
 }
 
+void StreamSession::SetSoundOff(bool off)
+{
+	if(sound_off.exchange(off) != off)
+		emit SoundOffChanged();
+}
+
+void StreamSession::HoldButton(ConsoleButton button, bool down)
+{
+	if(down)
+		keyboard_state.buttons |= static_cast<uint32_t>(button);
+	else
+		keyboard_state.buttons &= ~static_cast<uint32_t>(button);
+	SendFeedbackState();
+}
+
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
 {
 	if(!mouse_touch_enabled)
@@ -2016,7 +2031,7 @@ void StreamSession::StopSdeckHaptics()
 
 void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 {
-	if(!audio_out || !audio_volume)
+	if(!audio_out || !audio_volume || sound_off)
 		return;
 
 	QByteArray buf((int)(samples_count * audio_out_sample_size), 0);

@@ -34,6 +34,7 @@
 #include "wifistreaming.h"
 
 #include <QObject>
+#include <atomic>
 #include <memory>
 #include <QImage>
 #include <QMouseEvent>
@@ -167,6 +168,7 @@ class StreamSession : public QObject
 	Q_PROPERTY(double measuredBitrate READ GetMeasuredBitrate NOTIFY MeasuredBitrateChanged)
 	Q_PROPERTY(double averagePacketLoss READ GetAveragePacketLoss NOTIFY AveragePacketLossChanged)
 	Q_PROPERTY(bool muted READ GetMuted WRITE SetMuted NOTIFY MutedChanged)
+	Q_PROPERTY(bool soundOff READ GetSoundOff WRITE SetSoundOff NOTIFY SoundOffChanged)
 	Q_PROPERTY(bool cantDisplay READ GetCantDisplay NOTIFY CantDisplayChanged)
 	Q_PROPERTY(int framesLost READ GetFramesLost NOTIFY FramesLostChanged)
 
@@ -189,6 +191,7 @@ class StreamSession : public QObject
 		int input_block;
 		QString host;
 		int audio_volume;
+		std::atomic<bool> sound_off{false};
 		double measured_bitrate = 0;
 		double average_packet_loss = 0;
 		int32_t frames_lost = 0;
@@ -369,6 +372,18 @@ class StreamSession : public QObject
 		bool GetMuted()	{ return muted; }
 		void SetMuted(bool enable)	{ if (enable != muted) ToggleMute(); }
 		void SetAudioVolume(int volume) { audio_volume = volume; }
+		/// Silences this session only: the volume in the settings stays as it is
+		bool GetSoundOff() const	{ return sound_off; }
+		void SetSoundOff(bool off);
+		/// Buttons of the controller that the interface can hold down
+		enum class ConsoleButton {
+			Options = CHIAKI_CONTROLLER_BUTTON_OPTIONS,
+			Share = CHIAKI_CONTROLLER_BUTTON_SHARE,
+			Touchpad = CHIAKI_CONTROLLER_BUTTON_TOUCHPAD,
+			Home = CHIAKI_CONTROLLER_BUTTON_PS
+		};
+		Q_ENUM(ConsoleButton)
+		Q_INVOKABLE void HoldButton(ConsoleButton button, bool down);
 		bool GetCantDisplay()	{ return cant_display; }
 		ChiakiErrorCode ConnectPsnConnection(QString duid, bool ps5);
 		void CancelPsnConnection(bool stop_thread);
@@ -411,6 +426,7 @@ class StreamSession : public QObject
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
 		void MutedChanged();
+		void SoundOffChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();
 

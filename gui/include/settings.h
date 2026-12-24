@@ -311,6 +311,10 @@ class Settings : public QObject
 		bool GetHideCursor() const				{ return settings.value("settings/hide_cursor", true).toBool(); }
 		void SetHideCursor(bool enabled)		{ settings.setValue("settings/hide_cursor", enabled); }
 
+		// Buttons at the sides of the picture when the mouse moves during a stream
+		bool GetStreamButtons() const			{ return settings.value("settings/stream_buttons", true).toBool(); }
+		void SetStreamButtons(bool enabled)	{ settings.setValue("settings/stream_buttons", enabled); }
+
 		RumbleHapticsIntensity GetRumbleHapticsIntensity() const;
 		void SetRumbleHapticsIntensity(RumbleHapticsIntensity intensity);
 
