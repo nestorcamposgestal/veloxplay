@@ -82,6 +82,12 @@
 #define WEBSOCKET_MAX_FRAME_SIZE 64 * 1024
 #define SESSION_CREATION_TIMEOUT_SEC 30
 #define SESSION_START_TIMEOUT_SEC 30
+// A console in rest mode has to start up before it joins the session, which took more than 20
+// seconds on a PS5
+#define CONSOLE_JOIN_TIMEOUT_SEC 45
+// Routers forget an unused UDP port after a while, some within 30 seconds, and the address in our
+// offer is then no longer ours. An offer older than this gets a new one before it is sent.
+#define OFFER_MAX_AGE_MS 5000
 #define SESSION_DELETION_TIMEOUT_SEC 3
 #define SELECT_CANDIDATE_TIMEOUT_SEC 0.5F
 #define SELECT_CANDIDATE_TRIES 20
@@ -312,6 +318,7 @@ typedef struct session_t
     chiaki_socket_t sock;
     Candidate *local_candidates;
     SessionMessage *our_offer_msg;
+    uint64_t our_offer_stun_ms; // when STUN found the address in our_offer_msg, 0 if it didn't come from STUN
 
     uint64_t account_id;
     char *online_id;
@@ -783,6 +790,7 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
     session->local_req_id = 1;
     session->local_port_ctrl = 0;
     session->local_port_data = 0;
+    session->our_offer_stun_ms = 0;
     session->stun_random_allocation = false;
     session->stun_allocation_increment = -1;
     session->force_port_guessing = false;
@@ -1153,14 +1161,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
 
     // FIXME: We're currently not using a shared timeout for both  notifications, i.e. if the first one
     //        takes 29 secs arrive, and the second one takes 15 secs, we're not going to time out despite
-    //        exceeding SESSION_START_TIMEOUT_SEC.
+    //        exceeding CONSOLE_JOIN_TIMEOUT_SEC.
+    const uint64_t join_begin_ms = chiaki_time_now_monotonic_ms();
     bool finished = false;
     Notification *notif = NULL;
     int notif_query = NOTIFICATION_TYPE_MEMBER_CREATED
                     | NOTIFICATION_TYPE_CUSTOM_DATA1_UPDATED;
     while (!finished)
     {
-        err = wait_for_notification(session, &notif, notif_query, SESSION_START_TIMEOUT_SEC * 1000);
+        err = wait_for_notification(session, &notif, notif_query, CONSOLE_JOIN_TIMEOUT_SEC * 1000);
         if (err == CHIAKI_ERR_TIMEOUT)
         {
             CHIAKI_LOGE(session->log, "chiaki_holepunch_session_start: Timed out waiting for holepunch session start notifications.");
@@ -1220,6 +1229,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
             }
 
             session->state |= SESSION_STATE_CONSOLE_JOINED;
+            CHIAKI_LOGI(session->log, "chiaki_holepunch_session_start: The console joined the session after %.1f s",
+                (double)(chiaki_time_now_monotonic_ms() - join_begin_ms) / 1000.0);
         } else if (notif->type == NOTIFICATION_TYPE_CUSTOM_DATA1_UPDATED)
         {
             json_object *custom_data1_json = NULL;
@@ -1259,6 +1270,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
         {
             session->main_should_stop = false;
             chiaki_mutex_unlock(&session->stop_mutex);
+            chiaki_mutex_unlock(&session->state_mutex);
             CHIAKI_LOGI(session->log, "chiaki_holepunch_session_start: canceled");
             err = CHIAKI_ERR_CANCELED;
             return err;
@@ -2647,6 +2659,7 @@ CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(Session *session)
         free(session->local_candidates);
         session->local_candidates = NULL;
     }
+    session->our_offer_stun_ms = 0;
     // Create socket with available local port for connection
     session->ipv4_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (CHIAKI_SOCKET_IS_INVALID(session->ipv4_sock))
@@ -2828,6 +2841,7 @@ CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(Session *session)
         have_addr = get_client_addr_remote_stun(session, candidate_stun->addr, &candidate_stun->port, &session->ipv4_sock, true);
         if(have_addr)
         {
+            session->our_offer_stun_ms = chiaki_time_now_monotonic_ms();
             memcpy(candidate_remote->addr, candidate_stun->addr, sizeof(candidate_stun->addr));
             // Local port is used externally so don't make duplicate STUN candidate since STATIC candidate will have same ip and port number
             uint16_t stun_port = candidate_stun->port;
@@ -3120,6 +3134,62 @@ cleanup_socket:
         }
     }
     return err;
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_refresh_offer(Session *session)
+{
+    if(!session->our_offer_msg || !session->our_offer_stun_ms)
+        return CHIAKI_ERR_SUCCESS;
+    const uint64_t age_ms = chiaki_time_now_monotonic_ms() - session->our_offer_stun_ms;
+    if(age_ms < OFFER_MAX_AGE_MS)
+        return CHIAKI_ERR_SUCCESS;
+
+    // The current offer is kept until there is a new one
+    SessionMessage *old_offer_msg = session->our_offer_msg;
+    Candidate *old_candidates = session->local_candidates;
+    const uint64_t old_stun_ms = session->our_offer_stun_ms;
+    const chiaki_socket_t old_ipv4_sock = session->ipv4_sock;
+    const chiaki_socket_t old_ipv6_sock = session->ipv6_sock;
+    const uint16_t old_port_ctrl = session->local_port_ctrl;
+    const uint16_t old_port_data = session->local_port_data;
+    const size_t old_req_id = session->local_req_id;
+
+    session->our_offer_msg = NULL;
+    session->local_candidates = NULL;
+    session->ipv4_sock = CHIAKI_INVALID_SOCKET;
+    session->ipv6_sock = CHIAKI_INVALID_SOCKET;
+    // The new port takes the place of the one from the current offer
+    if(old_port_data)
+        session->local_port_data = 0;
+    else
+        session->local_port_ctrl = 0;
+
+    ChiakiErrorCode err = holepunch_session_create_offer(session);
+    // The console sees this as the same request
+    session->local_req_id = old_req_id;
+    if(err != CHIAKI_ERR_SUCCESS)
+    {
+        CHIAKI_LOGW(session->log, "chiaki_holepunch_session_refresh_offer: Couldn't renew the offer, keeping the one from %.1f s ago", (double)age_ms / 1000.0);
+        session->our_offer_msg = old_offer_msg;
+        session->local_candidates = old_candidates;
+        session->our_offer_stun_ms = old_stun_ms;
+        session->ipv4_sock = old_ipv4_sock;
+        session->ipv6_sock = old_ipv6_sock;
+        session->local_port_ctrl = old_port_ctrl;
+        session->local_port_data = old_port_data;
+        return err;
+    }
+
+    CHIAKI_LOGI(session->log, "chiaki_holepunch_session_refresh_offer: Our address was looked up %.1f s ago, using a new one", (double)age_ms / 1000.0);
+    if(session->gw.data)
+        upnp_delete_udp_port_mapping(session->log, &session->gw, old_port_data ? old_port_data : old_port_ctrl);
+    session_message_free(old_offer_msg);
+    free(old_candidates);
+    if(!CHIAKI_SOCKET_IS_INVALID(old_ipv4_sock))
+        CHIAKI_SOCKET_CLOSE(old_ipv4_sock);
+    if(!CHIAKI_SOCKET_IS_INVALID(old_ipv6_sock))
+        CHIAKI_SOCKET_CLOSE(old_ipv6_sock);
+    return CHIAKI_ERR_SUCCESS;
 }
 
 static ChiakiErrorCode send_offer(Session *session)

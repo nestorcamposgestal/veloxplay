@@ -2863,6 +2863,9 @@ ChiakiErrorCode StreamSession::ConnectPsnConnection(QString duid, bool ps5)
 	}
 	CHIAKI_LOGI(log, ">> Started session");
 
+	// Waking the console can take longer than the router remembers us. If it fails the first offer is still there.
+	chiaki_holepunch_session_refresh_offer(holepunch_session);
+
 	err = chiaki_holepunch_session_punch_hole(holepunch_session, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL);
 	if (err != CHIAKI_ERR_SUCCESS)
 	{

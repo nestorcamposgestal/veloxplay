@@ -17,6 +17,7 @@
  * 3. `chiaki_holepunch_session_create` to create a remote play session on the PSN server
  * 4. `chiaki_holepunch_session_create_offer` to create our offer message to send to the console containing our network information for the control socket
  * 5. `chiaki_holepunch_session_start` to start the session for a specific device
+ *    `chiaki_holepunch_session_refresh_offer` to look up our address again if the console took long to join
  * 6. `chiaki_holepunch_session_punch_hole` called to prepare the control socket
  * 7. `chiaki_holepunch_session_create_offer` to create our offer message to send to the console containing our network information for the data socket
  * 8. `chiaki_holepunch_session_punch_hole` called to prepare the data socket
@@ -268,6 +269,18 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(ChiakiHolepunchSess
  * @return CHIAKI_ERR_SUCCESS on success, or an error code on failure.
  */
 CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(ChiakiHolepunchSession session);
+
+/** Looks up our public address again if the one in the offer has gone stale
+ *
+ * A console in rest mode takes longer to start up than some routers keep an unused port open, and the
+ * offer made before waking it then points nowhere. Call it after `chiaki_holepunch_session_start` and
+ * before `chiaki_holepunch_session_punch_hole`. A recent offer is left as it is, and so is one that
+ * couldn't be renewed.
+ *
+ * @param[in] session Handle to the holepunching session
+ * @return CHIAKI_ERR_SUCCESS if the offer is recent, otherwise the error from looking up the address
+*/
+CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_refresh_offer(ChiakiHolepunchSession session);
 
 /**
  * Punch a hole in the NAT for the control or data socket.
