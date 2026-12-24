@@ -30,7 +30,7 @@ Análisis completo: documento «Análisis de chiaki-ng: latencia, reescalado e i
 | Reescalado | FSR o ninguno | FSR, o MWSR en gráficas integradas | FSRCNNX |
 | Nitidez y filtros | Mínimos | Nitidez suave | Todos, deband incluido |
 | Sincronización | Sin vsync (tearing posible) | MAILBOX (o FIFO_LATEST_READY) | FIFO |
-| HDR | No | Si la pantalla lo admite | Sí |
+| HDR (en «Automático») | No | Si la pantalla lo tiene encendido | Si la pantalla lo tiene encendido |
 
 Activos en los tres perfiles (no cuestan calidad): prioridad alta de hilos de red y vídeo, modo streaming del Wi‑Fi en Windows, interfaz quieta durante la partida.
 
@@ -72,7 +72,13 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [x] Todo navegable con mando; animaciones con tipos Animator; nada animado durante la partida. La transición entre pantallas no puede ser un Animator: solo avanza al redibujar y dejaba la partida, menú incluido, transparente.
 - [x] Diseño propio: sin logos, nombres, iconos, sonidos ni tipografía de Sony. Los ajustes heredados de chiaki-ng siguen diciendo PS4, PS5 y PSN donde hace falta para elegir el tipo de consola o la cuenta.
 - [x] Conectar con un solo clic a una consola en reposo. Por internet: hasta 3 intentos (ninguno empieza pasados 90 s), 45 s de espera a que la consola se una, y nuestra dirección se vuelve a pedir por STUN si tiene más de 5 s, porque el router puede olvidarla mientras la consola despierta. En la red local, 60 s de espera. Un registro fallido ya no se da por parada del usuario.
-- [ ] Criterio, pendiente de probar por Néstor: con la PS5 en reposo entra al primer clic. Probado solo con una consola simulada; la causa está deducida de los logs, sin haber visto uno del fallo.
+- [x] Criterio: con la PS5 en reposo entra al primer clic. Confirmado por Néstor.
+- [x] Ajuste de HDR: Automático, Encendido o Apagado, en el menú del stream y en Ajustes → Video. Quality pedía HDR siempre; con el HDR de Windows apagado, el blanco salía quemado. Ahora, si la pantalla lo tiene apagado, no se pide, y si la consola lo manda igual, se convierte.
+- [ ] Criterio, pendiente de probar por Néstor: Quality y Balanced sin la imagen blanquecina. Aquí no se ha podido reproducir el fallo, porque Wine no ofrece HDR.
+- [x] Display settings, Renderer settings y Color mapping con el diseño nuevo, como páginas del menú del stream y de Ajustes.
+- [x] Botones laterales también en las pantallas de conexión: pantalla completa, sonido, menú y cancelar.
+- [x] Métricas en una línea arriba a la derecha (fps, retraso de este PC y Mbps; pérdidas y fotogramas saltados solo cuando los hay), con su botón al mover el ratón. Se leen una vez por segundo y se dibujan junto con el siguiente fotograma, sin presentar uno de más.
+- [ ] Criterio, pendiente de medir por Néstor: `[latency-summary]` igual con las métricas a la vista y sin ellas.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
 ### 6. Mac con Metal y MetalFX (aplazada)
