@@ -13,6 +13,7 @@ ConnectionScreen {
     property list<Item> restoreFocusItems
 
     message: qsTr("Reaching the console over the internet")
+    detail: qsTr("If it is in rest mode, waking it up can take up to a minute")
     busy: visible && !failTimer.running
     cancellable: allowClose && !cancelling
 
@@ -22,6 +23,7 @@ ConnectionScreen {
         allowClose = false;
         cancelling = true;
         message = qsTr("Cancelling the connection");
+        detail = "";
         Chiaki.psnCancel(false);
     }
 
@@ -122,7 +124,12 @@ ConnectionScreen {
             {
                 case Chiaki.PsnConnectState.LinkingConsole:
                     view.message = registOnly ? qsTr("Registering the console") : qsTr("Linking with the console")
+                    view.detail = ""
                     view.allowClose = false
+                    break
+                case Chiaki.PsnConnectState.Retrying:
+                    view.message = qsTr("No connection yet. Trying again")
+                    view.detail = qsTr("A console that was in rest mode can need more than one try")
                     break
                 case Chiaki.PsnConnectState.RegisteringConsole:
                     view.registOnly = true;
@@ -139,16 +146,19 @@ ConnectionScreen {
                     view.allowClose = false
                     break
                 case Chiaki.PsnConnectState.ConnectFailed:
+                    view.detail = ""
                     if(!cancelling)
                         view.message = qsTr("The remote connection failed")
                     failTimer.running = true
                     break
                 case Chiaki.PsnConnectState.ConnectFailedStart:
+                    view.detail = ""
                     if(!cancelling)
                         view.message = qsTr("The service could not reach the console. Please try again")
                     failTimer.running = true
                     break
                 case Chiaki.PsnConnectState.ConnectFailedConsoleUnreachable:
+                    view.detail = ""
                     if(!cancelling)
                         view.message = qsTr("The console did not answer over the connection. This kind of network may not be supported")
                     failTimer.running = true
@@ -161,7 +171,8 @@ ConnectionScreen {
 
         function onSessionChanged() 
         {
-            if (!Chiaki.session) {
+            // Between two tries there is no session, but this screen stays
+            if (!Chiaki.session && Chiaki.connectState != Chiaki.PsnConnectState.Retrying) {
                 if (view.failed)
                     failTimer.start();
                 else if(!failTimer.running)

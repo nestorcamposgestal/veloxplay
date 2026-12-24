@@ -739,6 +739,9 @@ Item {
         target: Chiaki
 
         function onSessionChanged() {
+            // Another try over the internet is coming, and the connection screen is already back
+            if (!Chiaki.session && Chiaki.connectState == Chiaki.PsnConnectState.Retrying)
+                return;
             if (!Chiaki.session) {
                 if (loadingView.failed)
                     closeTimer.start();

@@ -5551,7 +5551,9 @@ renderer_backend_ready:
             quick_need_render.storeRelaxed(1);
             setStreamMaxFPS(60);
             setStreamWindowAdjustable(false);
-            if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
+            // between two tries of the same connection the window stays as it is
+            if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope"
+                && backend->connectState() != QmlBackend::PsnConnectState::Retrying)
             {
                 if(!this->settings->GetGeometry().isEmpty())
                 {

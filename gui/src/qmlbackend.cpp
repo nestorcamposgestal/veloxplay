@@ -205,7 +205,11 @@ static inline bool frame_has_planes(const AVFrame *frame)
 #define MAX_PSN_RECONNECT_TRIES 6
 #define PSN_INTERNET_WAIT_SECONDS 5
 #define WAKEUP_PSN_IGNORE_SECONDS 10
-#define WAKEUP_WAIT_SECONDS 25
+#define WAKEUP_WAIT_SECONDS 60
+// Connecting over the internet is tried again by itself, but no new try starts after the window
+#define PSN_CONNECT_MAX_TRIES 3
+#define PSN_CONNECT_RETRY_WINDOW_SECONDS 90
+#define PSN_CONNECT_RETRY_DELAY_MS 2000
 // A wakeup is one UDP packet, so it is resent this often while a session waits for the console to wake
 #define WAKEUP_RESEND_MS 1000
 static QMutex chiaki_log_mutex;
@@ -356,6 +360,9 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     psn_auto_connect_timer->setSingleShot(true);
     psn_reconnect_tries = 0;
     psn_reconnect_timer = new QTimer(this);
+    psn_retry_timer = new QTimer(this);
+    psn_retry_timer->setSingleShot(true);
+    connect(psn_retry_timer, &QTimer::timeout, this, &QmlBackend::retryPsnConnection);
     wakeup_start_timer = new QTimer(this);
     wakeup_start_timer->setSingleShot(true);
     wakeup_resend_timer = new QTimer(this);
@@ -575,6 +582,7 @@ void QmlBackend::goToSleep()
 {
     qCInfo(chiakiGui) << "About to sleep";
     if (session) {
+        session_stop_requested = true;
         if (this->settings->GetSuspendAction() == SuspendAction::Sleep)
             session->GoToBed();
         session->Stop();
@@ -757,6 +765,7 @@ void QmlBackend::checkNickname(QString nickname)
     if(!settings->GetNicknameRegisteredHostRegistered(nickname))
     {
         emit error(tr("PS4 Console Unregistered"), tr("Can't proceed...please register your PS4 console locally"));
+        session_stop_requested = true;
         session->Stop();
     }
 }
@@ -764,7 +773,9 @@ void QmlBackend::checkNickname(QString nickname)
 void QmlBackend::setConnectState(PsnConnectState connect_state)
 {
     psn_connect_state = connect_state;
-    if(connect_state == PsnConnectState::ConnectFailed)
+    if(connect_state == PsnConnectState::ConnectFailed
+        || connect_state == PsnConnectState::ConnectFailedStart
+        || connect_state == PsnConnectState::ConnectFailedConsoleUnreachable)
     {
         if(!this->settings->GetGeometry().isEmpty())
         {
@@ -897,11 +908,70 @@ bool QmlBackend::autoConnect() const
 
 void QmlBackend::psnCancel(bool stop_thread)
 {
-    session->CancelPsnConnection(stop_thread);
+    session_stop_requested = true;
+    if(psn_retry_timer->isActive())
+    {
+        // between two tries there is no session to cancel
+        psn_retry_timer->stop();
+        setConnectState(PsnConnectState::ConnectFailed);
+        setDiscoveryEnabled(true);
+        return;
+    }
+    if(session)
+        session->CancelPsnConnection(stop_thread);
+}
+
+bool QmlBackend::canRetryPsnConnection() const
+{
+    return !session_info.duid.isEmpty()
+        && !session_info.auto_regist
+        && !session_stop_requested
+        && !session_was_connected
+        && psn_connect_tries < PSN_CONNECT_MAX_TRIES
+        && psn_connect_elapsed.elapsed() < PSN_CONNECT_RETRY_WINDOW_SECONDS * 1000;
+}
+
+void QmlBackend::schedulePsnRetry()
+{
+    qCInfo(chiakiGui) << "Connection over PSN failed on try" << psn_connect_tries << "after"
+                      << psn_connect_elapsed.elapsed() / 1000 << "s, trying again";
+    psn_retry_timer->start(PSN_CONNECT_RETRY_DELAY_MS);
+    setConnectState(PsnConnectState::Retrying);
+}
+
+void QmlBackend::retryPsnConnection()
+{
+    psn_retrying = true;
+    createSession({
+        session_info.settings,
+        session_info.target,
+        session_info.host,
+        session_info.nickname,
+        session_info.regist_key,
+        session_info.morning,
+        session_info.initial_login_pin,
+        session_info.duid,
+        session_info.auto_regist,
+        session_info.fullscreen,
+        session_info.zoom,
+        session_info.stretch,
+    });
+    psn_retrying = false;
+    if(!session)
+    {
+        setConnectState(PsnConnectState::ConnectFailed);
+        setDiscoveryEnabled(true);
+    }
 }
 
 void QmlBackend::checkPsnConnection(const ChiakiErrorCode &err)
 {
+    if(err != CHIAKI_ERR_SUCCESS && canRetryPsnConnection())
+    {
+        teardownSession();
+        schedulePsnRetry();
+        return;
+    }
     switch(err)
     {
         case CHIAKI_ERR_SUCCESS:
@@ -976,6 +1046,16 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     }
 
     session_info = connect_info;
+    session_was_connected = false;
+    if(!psn_retrying)
+    {
+        // another console, or the same one chosen again, replaces a pending retry
+        psn_retry_timer->stop();
+        session_stop_requested = false;
+        psn_connect_tries = 0;
+        psn_connect_elapsed.start();
+    }
+    psn_connect_tries++;
     window->setStreamMaxFPS(connect_info.video_profile.max_fps);
     disable_zero_copy = !settings->GetUseZeroCopy();
     {
@@ -1191,7 +1271,10 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (chiaki_quit_reason_is_error(reason)) {
+        const bool retry_psn = chiaki_quit_reason_is_error(reason)
+            && reason != CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_VERSION_MISMATCH
+            && canRetryPsnConnection();
+        if (chiaki_quit_reason_is_error(reason) && !retry_psn) {
             QString m = tr("Chiaki Session has quit") + ":\n" + chiaki_quit_reason_string(reason);
             if (!reason_str.isEmpty())
                 m += "\n" + tr("Reason") + ": \"" + reason_str + "\"";
@@ -1209,9 +1292,17 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
 
         teardownSession();
+        if (retry_psn) {
+            qCInfo(chiakiGui) << "Session quit before it was connected:" << chiaki_quit_reason_string(reason);
+            // back from the stream to the connection screen, which stays until the next try
+            emit showPsnView();
+            schedulePsnRetry();
+        }
         emit sessionChanged(session);
 
         sleep_inhibit->release();
+        if (retry_psn)
+            return;
         setDiscoveryEnabled(true);
 #ifdef Q_OS_WINDOWS
         qCInfo(chiakiGui) << "Checking sleep state: ";
@@ -1246,8 +1337,10 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (session_for_connections->IsConnected())
+        if (session_for_connections->IsConnected()) {
+            session_was_connected = true;
             setDiscoveryEnabled(false);
+        }
     });
     chiaki_log_mutex.lock();
     chiaki_log_ctx = session->GetChiakiLog();
@@ -1271,7 +1364,8 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     else
     {
         setDiscoveryEnabled(false);
-        emit showPsnView();
+        if(!psn_retrying)
+            emit showPsnView();
         if(session_info.auto_regist)
             setConnectState(PsnConnectState::RegisteringConsole);
         else
@@ -1300,8 +1394,10 @@ bool QmlBackend::closeRequested()
         }
     }
 
-    if (stop)
+    if (stop) {
+        session_stop_requested = true;
         session->Stop();
+    }
 
     return false;
 }
@@ -1697,6 +1793,7 @@ void QmlBackend::stopSession(bool sleep)
     if (sleep)
         session->GoToBed();
 
+    session_stop_requested = true;
     session->Stop();
 }
 
