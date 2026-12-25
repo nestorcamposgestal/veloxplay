@@ -6097,11 +6097,8 @@ QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
         // pl_render_default_params, plus the automatic upscaler: FSR, or MWSR on integrated graphics
         return VideoPreset::Balanced;
     case StreamProfile::Quality:
-        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling,
-        // unless that was too much for the graphics card
-        return quality_lowered == 0 ? VideoPreset::HighQualitySpatial
-            : quality_lowered == 1 ? VideoPreset::Balanced
-            : VideoPreset::Fast;
+        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
+        return VideoPreset::HighQualitySpatial;
     case StreamProfile::Custom:
         break;
     }
@@ -6132,17 +6129,6 @@ void QmlMainWindow::logPresentState()
     qCInfo(chiakiGui).noquote() << "[present] current" << (state.isEmpty() ? QStringLiteral("unknown") : state);
 }
 
-void QmlMainWindow::lowerQuality()
-{
-    if (!session || settings->GetStreamProfile() != StreamProfile::Quality || video_preset == VideoPreset::Fast)
-        return;
-    quality_lowered++;
-    const VideoPreset preset = streamProfileVideoPreset();
-    qCInfo(chiakiGui).nospace()
-        << "[profile] quality lowered, the graphics card can't keep up: render_preset=" << static_cast<int>(preset);
-    setVideoPreset(preset);
-}
-
 void QmlMainWindow::checkGpuLoad(uint64_t gpu_us, bool new_picture)
 {
     if (gpu_load_reset.fetchAndStoreRelaxed(0) != 0)
@@ -6150,13 +6136,12 @@ void QmlMainWindow::checkGpuLoad(uint64_t gpu_us, bool new_picture)
     gpu_load.Drawn(chiaki_time_now_monotonic_us(), gpu_us, static_cast<uint64_t>(stream_configured_frame_interval_ms * 1000.0),
                    frames_arrived.loadRelaxed(), bypass_frame_queue, new_picture);
     const int too_much = gpu_load.TooMuch() ? 1 : 0;
-    if (gpu_too_much.fetchAndStoreRelaxed(too_much) != too_much && too_much)
-        QMetaObject::invokeMethod(this, &QmlMainWindow::lowerQuality, Qt::QueuedConnection);
+    if (gpu_too_much.fetchAndStoreRelaxed(too_much) != too_much)
+        qCInfo(chiakiGui).nospace() << "[gpu] too_heavy=" << too_much << " frame_ms=" << gpu_us / 1000.0;
 }
 
 void QmlMainWindow::applyStreamProfile()
 {
-    quality_lowered = 0; // Choosing it again is a way to try again
     const VideoPreset preset = streamProfileVideoPreset();
     qCInfo(chiakiGui).nospace()
         << "[profile] applied profile=" << Settings::StreamProfileName(settings->GetStreamProfile())
@@ -6178,7 +6163,6 @@ QVariantMap QmlMainWindow::liveStats()
     stats[QStringLiteral("gpu")] = live.gpu_ms;
     stats[QStringLiteral("frame")] = stream_configured_frame_interval_ms;
     stats[QStringLiteral("gpuTooMuch")] = gpu_too_much.loadRelaxed() != 0;
-    stats[QStringLiteral("qualityLowered")] = settings->GetStreamProfile() == StreamProfile::Quality ? quality_lowered : 0;
     stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
     stats[QStringLiteral("bitrate")] = session ? session->GetMeasuredBitrate() : 0.0;
     const double loss = session ? session->GetAveragePacketLoss() * 100.0 : 0.0;
@@ -8181,10 +8165,16 @@ void QmlMainWindow::render()
                 << " sharpness=" << sharpness_percent;
         }
         // The times are of an earlier frame: the graphics card reports them when it finishes
-        gpu_frame_ns = 0;
-        params.info_priv = &gpu_frame_ns;
+        const qint64 now_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        gpu_passes.total_ns = 0;
+        gpu_passes.collect = summary_frame_timing.valid && now_us - gpu_passes_logged_us >= 10000000;
+        params.info_priv = &gpu_passes;
         params.info_callback = [](void *priv, const struct pl_render_info *info) {
-            *static_cast<uint64_t *>(priv) += info->pass->last;
+            auto *passes = static_cast<GpuPasses *>(priv);
+            passes->total_ns += info->pass->last;
+            if (passes->collect)
+                passes->list += QStringLiteral(" | %1 %2").arg(info->pass->average / 1e6, 0, 'f', 2)
+                    .arg(QString::fromUtf8(info->pass->shader->description).left(70));
         };
     }
 
@@ -8236,8 +8226,15 @@ void QmlMainWindow::render()
         return;
     }
     if (hint_frame) {
-        LatencySummary::RecordGpu(gpu_frame_ns / 1000);
-        checkGpuLoad(gpu_frame_ns / 1000, summary_frame_timing.valid);
+        LatencySummary::RecordGpu(gpu_passes.total_ns / 1000);
+        checkGpuLoad(gpu_passes.total_ns / 1000, summary_frame_timing.valid);
+        if (gpu_passes.collect) {
+            // The first time there are no measures yet
+            if (gpu_passes_logged_us)
+                qCInfo(chiakiGui).noquote() << "[gpu-passes] average ms of each step:" << gpu_passes.list;
+            gpu_passes_logged_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            gpu_passes.list.clear();
+        }
     }
     {
         const qint64 render_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
