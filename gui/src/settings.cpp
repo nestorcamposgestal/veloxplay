@@ -7,6 +7,7 @@
 #include <QUrl>
 #include <QKeySequence>
 #include <QCoreApplication>
+#include <QJsonDocument>
 
 #include <atomic>
 
@@ -623,6 +624,24 @@ void Settings::SetBitrateRemotePS5(unsigned int bitrate)
 	settings.setValue("settings/bitrate_remote_ps5", bitrate);
 }
 
+void Settings::SetBitrate(const QString &connection, unsigned int bitrate)
+{
+	settings.setValue("settings/bitrate_" + connection, bitrate);
+}
+
+QJsonObject Settings::GetBitrateAdvice() const
+{
+	return QJsonDocument::fromJson(settings.value("settings/bitrate_advice").toString().toUtf8()).object();
+}
+
+void Settings::SetBitrateAdvice(const QJsonObject &notes)
+{
+	if(notes.isEmpty())
+		settings.remove("settings/bitrate_advice");
+	else
+		settings.setValue("settings/bitrate_advice", QString::fromUtf8(QJsonDocument(notes).toJson(QJsonDocument::Compact)));
+}
+
 static const QMap<ChiakiCodec, QString> codecs = {
 	{ CHIAKI_CODEC_H264, "h264" },
 	{ CHIAKI_CODEC_H265, "h265" },
@@ -1214,6 +1233,19 @@ QString Settings::GetPsnAccountId() const
 void Settings::SetPsnAccountId(QString account_id)
 {
 	settings.setValue("settings/psn_account_id", account_id);
+}
+
+ChiakiConnectVideoProfile Settings::GetVideoProfile(const QString &connection)
+{
+	if(connection == "local_ps4")
+		return GetVideoProfileLocalPS4();
+	if(connection == "remote_ps4")
+		return GetVideoProfileRemotePS4();
+	if(connection == "local_ps5")
+		return GetVideoProfileLocalPS5();
+	if(connection == "remote_ps5")
+		return GetVideoProfileRemotePS5();
+	return {};
 }
 
 ChiakiConnectVideoProfile Settings::GetVideoProfileLocalPS4()

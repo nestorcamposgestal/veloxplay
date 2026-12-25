@@ -1,5 +1,6 @@
 #include "qmlsettings.h"
 #include "sessionlog.h"
+#include "bitrateadvice.h"
 
 #include <QSet>
 #include <QKeySequence>
@@ -264,6 +265,21 @@ void QmlSettings::setWifiStreamingMode(bool enabled)
 {
     settings->SetWifiStreamingMode(enabled);
     emit wifiStreamingModeChanged();
+}
+
+QVariantMap QmlSettings::bitrateSuggestion() const
+{
+    return BitrateAdvice::Pending(settings);
+}
+
+void QmlSettings::answerBitrateSuggestion(bool accepted)
+{
+    BitrateAdvice::Answer(settings, accepted);
+    emit bitrateLocalPS4Changed();
+    emit bitrateRemotePS4Changed();
+    emit bitrateLocalPS5Changed();
+    emit bitrateRemotePS5Changed();
+    emit bitrateSuggestionChanged();
 }
 
 int QmlSettings::sharpness() const
@@ -1989,6 +2005,7 @@ void QmlSettings::refreshAllKeys()
     emit bitrateRemotePS4Changed();
     emit bitrateLocalPS5Changed();
     emit bitrateRemotePS5Changed();
+    emit bitrateSuggestionChanged();
     emit codecLocalPS5Changed();
     emit codecRemotePS5Changed();
     emit audioBufferSizeChanged();

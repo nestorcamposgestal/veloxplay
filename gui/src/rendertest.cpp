@@ -50,6 +50,14 @@ bool RenderTest::playOnce(double interval_us, uint64_t &next_us)
 		if(next_us > now_us)
 			QThread::usleep(static_cast<unsigned long>(next_us - now_us));
 		next_us += static_cast<uint64_t>(interval_us);
+		static const uint64_t arrival_us = qEnvironmentVariableIntValue("CHIAKI_RENDER_TEST_ARRIVAL_US");
+		static const uint64_t lose = qEnvironmentVariableIntValue("CHIAKI_RENDER_TEST_LOSE");
+		const bool lost = lose && ++frames % lose == 0;
+		const uint32_t packets = 1 + static_cast<uint32_t>(packet->size) / 1400;
+		chiaki_connection_stats_frame_begin(stats, now_us, packets);
+		if(!lost)
+			chiaki_connection_stats_frame_whole(stats, now_us + arrival_us, static_cast<uint64_t>(packet->size));
+		chiaki_connection_stats_frame_end(stats, lost ? 0 : packets, 0);
 		cb(packet->data, static_cast<size_t>(packet->size), 0, false, cb_user);
 		av_packet_unref(packet);
 	}

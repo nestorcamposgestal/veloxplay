@@ -78,6 +78,9 @@ $DEV/setting.sh render_backend d3d11      # o vulkan, u opengl
 XENV="CHIAKI_RENDER_TEST_VIDEO=Z:$WINENV/test.h264" \
 ARGS="--registkey 12345678 --morning AAAAAAAAAAAAAAAAAAAAAA== stream dummy 127.0.0.1" \
 $DEV/screens.sh /tmp/partida "1280 720" ctrl_o+wait2 Down+Right Escape
+# CHIAKI_RENDER_TEST_SECONDS=67 la acaba sola. CHIAKI_RENDER_TEST_LOSE=300 cuenta como perdido uno de
+# cada 300 fotogramas y CHIAKI_RENDER_TEST_ARRIVAL_US=3000 dice lo que tardan en llegar, para probar
+# la sugerencia de bitrate
 ```
 
 El log de cada partida queda en

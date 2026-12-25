@@ -32,6 +32,7 @@
 #include "controllermanager.h"
 #include "settings.h"
 #include "wifistreaming.h"
+#include "bitrateadvice.h"
 
 #include <QObject>
 #include <atomic>
@@ -89,6 +90,7 @@ class SdeckHapticsWorker;
 		QByteArray morning;
 		QString initial_login_pin;
 		ChiakiConnectVideoProfile video_profile;
+		QString bitrate_connection; // whose bitrate it is, see Settings::GetVideoProfile
 		double packet_loss_max;
 		unsigned int audio_buffer_size;
 		int audio_volume;
@@ -257,6 +259,9 @@ class StreamSession : public QObject
 		bool start_mic_unmuted;
 		bool session_started;
 		std::unique_ptr<WifiStreamingMode> wifi_streaming;
+		std::unique_ptr<BitrateAdvice> bitrate_advice;
+		int bitrate_advice_ticks = 0;
+		unsigned int requested_bitrate = 0;
 
 		ChiakiFfmpegDecoder *ffmpeg_decoder;
 		void TriggerFfmpegFrameAvailable();
@@ -363,6 +368,8 @@ class StreamSession : public QObject
 		void GoHome();
 		QString GetHost() { return host; }
 		bool GetConnected() { return connected; }
+		/// Before the session is deleted, leaves the suggestion for the next one in the settings
+		void FinishBitrateAdvice();
 		double GetMeasuredBitrate()	{ return measured_bitrate; }
 		double GetAveragePacketLoss()	{ return average_packet_loss; }
 		quint64 DecoderFlushGeneration() const { return decoder_flush_generation.loadRelaxed(); }

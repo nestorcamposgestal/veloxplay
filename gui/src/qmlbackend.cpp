@@ -557,6 +557,9 @@ void QmlBackend::teardownSession()
         QMetaObject::invokeMethod(frame_ctx, []() {}, Qt::BlockingQueuedConnection);
     }
 
+    session->FinishBitrateAdvice();
+    emit settings_qml->bitrateSuggestionChanged();
+
     // 3) Safe now: schedule the deferred delete and drop the member.
     session->deleteLater();
     session = nullptr;

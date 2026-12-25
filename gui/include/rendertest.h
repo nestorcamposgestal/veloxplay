@@ -22,8 +22,8 @@ class RenderTest : public QThread
 		// Path of the video file, an H.264 or H.265 elementary stream; empty to run normally
 		static QByteArray videoFile() { return qgetenv("CHIAKI_RENDER_TEST_VIDEO"); }
 
-		RenderTest(ChiakiVideoSampleCallback cb, void *cb_user, QObject *parent)
-			: QThread(parent), cb(cb), cb_user(cb_user) {}
+		RenderTest(ChiakiVideoSampleCallback cb, void *cb_user, ChiakiConnectionStats *stats, QObject *parent)
+			: QThread(parent), cb(cb), cb_user(cb_user), stats(stats) {}
 		~RenderTest() override { stop(); }
 		void stop();
 
@@ -41,6 +41,10 @@ class RenderTest : public QThread
 
 		ChiakiVideoSampleCallback cb;
 		void *cb_user;
+		// As if the frames had taken CHIAKI_RENDER_TEST_ARRIVAL_US to arrive and one in
+		// CHIAKI_RENDER_TEST_LOSE had been lost
+		ChiakiConnectionStats *stats;
+		uint64_t frames = 0;
 		uint64_t end_us = 0; // CHIAKI_RENDER_TEST_SECONDS
 };
 

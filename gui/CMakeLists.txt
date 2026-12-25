@@ -60,6 +60,8 @@ set(SOURCE_FILES
 	src/latencysummary.cpp
 	include/wifistreaming.h
 	src/wifistreaming.cpp
+	include/bitrateadvice.h
+	src/bitrateadvice.cpp
 	)
 set(RESOURCE_FILES "")
 

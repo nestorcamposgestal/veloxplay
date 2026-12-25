@@ -11,6 +11,7 @@
 #include <QList>
 #include <QMap>
 #include <QRect>
+#include <QJsonObject>
 
 enum class ControllerButtonExt
 {
@@ -395,6 +396,12 @@ class Settings : public QObject
 		void SetBitrateRemotePS4(unsigned int bitrate);
 		void SetBitrateLocalPS5(unsigned int bitrate);
 		void SetBitrateRemotePS5(unsigned int bitrate);
+		/// connection is local_ps4, remote_ps4, local_ps5 or remote_ps5
+		void SetBitrate(const QString &connection, unsigned int bitrate);
+		ChiakiConnectVideoProfile GetVideoProfile(const QString &connection);
+		/// Notes of BitrateAdvice
+		QJsonObject GetBitrateAdvice() const;
+		void SetBitrateAdvice(const QJsonObject &notes);
 
 		ChiakiCodec GetCodecPS4() const;
 		ChiakiCodec GetCodecLocalPS5() const;

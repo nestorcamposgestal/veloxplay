@@ -133,6 +133,8 @@ Item {
                     Chiaki.settings.remotePlayAsk = false;
             }
         }
+        if (!Chiaki.autoConnect && !Chiaki.session)
+            root.askBitrate();
     }
     Component.onCompleted: updateCards()
 

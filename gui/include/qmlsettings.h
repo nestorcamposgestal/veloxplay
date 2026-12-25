@@ -8,6 +8,7 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool remotePlayAsk READ remotePlayAsk WRITE setRemotePlayAsk NOTIFY remotePlayAskChanged)
     Q_PROPERTY(bool addSteamShortcutAsk READ addSteamShortcutAsk WRITE setAddSteamShortcutAsk NOTIFY addSteamShortcutAskChanged)
     Q_PROPERTY(bool hideCursor READ hideCursor WRITE setHideCursor NOTIFY hideCursorChanged)
+    Q_PROPERTY(QVariantMap bitrateSuggestion READ bitrateSuggestion NOTIFY bitrateSuggestionChanged)
     Q_PROPERTY(bool streamButtons READ streamButtons WRITE setStreamButtons NOTIFY streamButtonsChanged)
     Q_PROPERTY(int audioVideoDisabled READ audioVideoDisabled WRITE setAudioVideoDisabled NOTIFY audioVideoDisabledChanged)
     Q_PROPERTY(int resolutionLocalPS4 READ resolutionLocalPS4 WRITE setResolutionLocalPS4 NOTIFY resolutionLocalPS4Changed)
@@ -226,6 +227,10 @@ public:
     int hdrMode() const;
     void setHdrMode(int mode);
     void setWifiStreamingMode(bool enabled);
+
+    // What the last stream showed about the connection, see BitrateAdvice
+    QVariantMap bitrateSuggestion() const;
+    Q_INVOKABLE void answerBitrateSuggestion(bool accepted);
 
     int rumbleHapticsIntensity() const;
     void setRumbleHapticsIntensity(int intensity);
@@ -673,6 +678,7 @@ signals:
     void fpsRemotePS4Changed();
     void fpsLocalPS5Changed();
     void fpsRemotePS5Changed();
+    void bitrateSuggestionChanged();
     void bitrateLocalPS4Changed();
     void bitrateRemotePS4Changed();
     void bitrateLocalPS5Changed();

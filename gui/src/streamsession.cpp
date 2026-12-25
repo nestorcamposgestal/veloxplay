@@ -289,12 +289,10 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	log_sanitize = settings->GetLogSanitize();
 	audio_volume = settings->GetAudioVolume();
 	log_file = CreateLogFilename();
-	// local connection
-	if(duid.isEmpty() && isLocalAddress(host))
-		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileLocalPS5(): settings->GetVideoProfileLocalPS4();
-	// remote connection
-	else
-		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileRemotePS5(): settings->GetVideoProfileRemotePS4();
+	bitrate_connection = QStringLiteral("%1_%2").arg(
+		duid.isEmpty() && isLocalAddress(host) ? QStringLiteral("local") : QStringLiteral("remote"),
+		chiaki_target_is_ps5(target) ? QStringLiteral("ps5") : QStringLiteral("ps4"));
+	video_profile = settings->GetVideoProfile(bitrate_connection);
 	stream_profile = settings->GetStreamProfile();
 	profile_requested_codec = video_profile.codec;
 	display_hdr_support = Settings::GetDisplayHdrSupport();
@@ -479,6 +477,11 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	host = connect_info.host;
 	if(connect_info.wifi_streaming_mode && connect_info.settings)
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
+
+	requested_bitrate = connect_info.video_profile.bitrate;
+	if(connect_info.settings)
+		bitrate_advice = std::make_unique<BitrateAdvice>(connect_info.settings, connect_info.bitrate_connection,
+			connect_info.video_profile, log.GetChiakiLog());
 
 	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s hdr=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
 		Settings::StreamProfileName(connect_info.stream_profile).toUtf8().constData(),
@@ -730,9 +733,23 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 			}
 			pending_frames_lost = total;
 		}
+		// Once a second
+		if(bitrate_advice && ++bitrate_advice_ticks == 5)
+		{
+			bitrate_advice_ticks = 0;
+			bitrate_advice->Update(&session.stream_connection.connection_stats);
+		}
 	});
 
 	StartAudioOutDrainThread();
+}
+
+void StreamSession::FinishBitrateAdvice()
+{
+	const std::unique_ptr<BitrateAdvice> advice = std::move(bitrate_advice);
+	// A console that can't send the resolution asked for gets another one, with its own bitrate
+	if(advice && session.connect_info.video_profile.bitrate == requested_bitrate)
+		advice->Finish(&session.stream_connection.connection_stats, ffmpeg_decoder && ffmpeg_decoder->hw_device_ctx);
 }
 
 StreamSession::~StreamSession()
@@ -861,7 +878,8 @@ void StreamSession::Start()
 #if CHIAKI_GUI_ENABLE_RENDER_TEST
 	if(!RenderTest::videoFile().isEmpty())
 	{
-		render_test = new RenderTest(chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder, this);
+		render_test = new RenderTest(chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder,
+			&session.stream_connection.connection_stats, this);
 		connect(render_test, &QThread::finished, this, &StreamSession::Stop);
 		render_test->start();
 		connected = true;
