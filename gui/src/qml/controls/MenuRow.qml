@@ -1,7 +1,8 @@
 import QtQuick
 
 // A line of the menu during a stream: up and down go to another line, left and right change
-// its value. Nothing in it is animated.
+// its value. With the mouse only its arrows do, and a click anywhere else just goes to the line:
+// settings are kept, and changing one by accident is hard to notice. Nothing in it is animated.
 FocusScope {
     id: row
     property string label
@@ -60,13 +61,39 @@ FocusScope {
         anchors.fill: parent
         enabled: !row.heading
         hoverEnabled: true
-        onClicked: (event) => {
+        onClicked: {
             row.forceActiveFocus(Qt.MouseFocusReason);
-            const onLeftArrow = event.x > value.x - 10 * root.unit && event.x < value.x + 18 * root.unit;
             if (!row.adjustable)
                 row.activated();
-            else if (row.fraction < 0)
-                onLeftArrow ? row.decreased() : row.increased();
+        }
+    }
+
+    component Arrow: Rectangle {
+        id: arrow
+        property alias text: arrowText.text
+        signal clicked()
+        visible: row.adjustable && !row.heading && row.fraction < 0
+        width: 28 * root.unit
+        height: width
+        radius: 8 * root.unit
+        color: arrowMouse.pressed ? "#60ffffff" : (arrowMouse.containsMouse ? "#40ffffff" : (row.activeFocus || mouse.containsMouse ? "#1cffffff" : "transparent"))
+
+        Text {
+            id: arrowText
+            anchors.centerIn: parent
+            color: row.activeFocus || arrowMouse.containsMouse ? root.theme.text : root.theme.textDim
+            font.pixelSize: 20 * root.unit
+        }
+
+        MouseArea {
+            id: arrowMouse
+            anchors.fill: parent
+            anchors.margins: -5 * root.unit
+            hoverEnabled: true
+            onClicked: {
+                row.forceActiveFocus(Qt.MouseFocusReason);
+                arrow.clicked();
+            }
         }
     }
 
@@ -87,16 +114,35 @@ FocusScope {
         font.weight: row.heading ? Font.DemiBold : Font.Normal
     }
 
-    Text {
+    Row {
         id: value
         anchors {
             right: parent.right
-            rightMargin: 16 * root.unit
+            rightMargin: (next.visible ? 8 : 16) * root.unit
             verticalCenter: labelText.verticalCenter
         }
-        text: row.adjustable && !row.heading && row.fraction < 0 ? "‹  " + row.valueText + "  ›" : row.valueText
-        color: row.activeFocus ? root.theme.text : root.theme.textDim
-        font.pixelSize: 17 * root.unit
+        spacing: 6 * root.unit
+
+        Arrow {
+            text: "‹"
+            onClicked: row.decreased()
+        }
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            // So that the left arrow stays under the mouse with most of the values
+            width: next.visible ? Math.max(implicitWidth, 96 * root.unit) : implicitWidth
+            horizontalAlignment: Text.AlignHCenter
+            text: row.valueText
+            color: row.activeFocus ? root.theme.text : root.theme.textDim
+            font.pixelSize: 17 * root.unit
+        }
+
+        Arrow {
+            id: next
+            text: "›"
+            onClicked: row.increased()
+        }
     }
 
     Rectangle {
