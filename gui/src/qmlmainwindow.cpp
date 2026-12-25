@@ -3100,6 +3100,8 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
 
     if (!frame.frame)
         return;
+    if (!startup_warmup_frame_active)
+        frames_arrived.fetchAndAddRelaxed(1);
 
     if (bypass_frame_queue) {
         {
@@ -3113,7 +3115,6 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
             direct_pending_sample_us = frame.sample_time_us;
             direct_pending_ready_us = decoder_delivery_us > 0 ? static_cast<uint64_t>(decoder_delivery_us) : 0;
         }
-        frames_arrived.fetchAndAddRelaxed(1);
         if (!startup_warmup_frame_active)
             startup_first_real_frame_queued_pending_visibility.storeRelease(1);
         scheduleUpdate(false, UpdateRequestReason::PendingFrame);
@@ -6147,7 +6148,7 @@ void QmlMainWindow::checkGpuLoad(uint64_t gpu_us, bool new_picture)
     if (gpu_load_reset.fetchAndStoreRelaxed(0) != 0)
         gpu_load.Reset();
     gpu_load.Drawn(chiaki_time_now_monotonic_us(), gpu_us, static_cast<uint64_t>(stream_configured_frame_interval_ms * 1000.0),
-                   frames_arrived.loadRelaxed(), new_picture);
+                   frames_arrived.loadRelaxed(), bypass_frame_queue, new_picture);
     const int too_much = gpu_load.TooMuch() ? 1 : 0;
     if (gpu_too_much.fetchAndStoreRelaxed(too_much) != too_much && too_much)
         QMetaObject::invokeMethod(this, &QmlMainWindow::lowerQuality, Qt::QueuedConnection);

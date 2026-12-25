@@ -23,10 +23,11 @@ class GpuLoad
 		 *
 		 * @param gpu_us what the graphics card spent on it, or 0 if it didn't tell
 		 * @param frame_us time from one frame of the video to the next
-		 * @param arrived frames of the video that arrived since the start of the app, 0 if unknown
+		 * @param arrived frames of the video that arrived since the start of the app
+		 * @param shown_known whether first can be trusted
 		 * @param first whether this is the first time that this frame of the video is drawn
 		 */
-		void Drawn(uint64_t now_us, uint64_t gpu_us, uint64_t frame_us, uint32_t arrived, bool first)
+		void Drawn(uint64_t now_us, uint64_t gpu_us, uint64_t frame_us, uint32_t arrived, bool shown_known, bool first)
 		{
 			if(!window_start_us)
 			{
@@ -44,15 +45,23 @@ class GpuLoad
 			if(now_us - window_start_us < WINDOW_US)
 				return;
 
+			const uint32_t arrived_count = arrived - window_arrived;
+			if(!arrived_count)
+			{
+				// Without video, as while it connects, there is nothing to keep up with, and a card
+				// with so little to do slows down
+				Reset();
+				return;
+			}
 			if(settling)
 				settling = false;
 			else if(gpu_count)
 			{
 				const uint64_t gpu_average_us = gpu_sum_us / gpu_count;
-				const uint64_t arrived_count = arrived - window_arrived;
-				const bool skipped = shown * 100ull < arrived_count * SHOWN_PERCENT;
-				const bool bad = gpu_average_us >= frame_us
-					|| (skipped && gpu_average_us * 100 >= frame_us * BUSY_PERCENT);
+				const bool bad = shown_known
+					? shown * 100ull < arrived_count * static_cast<uint64_t>(SHOWN_PERCENT)
+						&& gpu_average_us * 100 >= frame_us * BUSY_PERCENT
+					: gpu_average_us >= frame_us;
 				streak = bad == last_bad ? streak + 1 : 1;
 				last_bad = bad;
 				if(streak >= WINDOWS)
