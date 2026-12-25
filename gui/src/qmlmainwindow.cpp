@@ -7267,6 +7267,10 @@ void QmlMainWindow::render()
     }
 
     struct pl_render_params params = *render_params;
+    // The colour comes at half the size of the picture. By default the filter of the whole picture enlarges
+    // it too, and the one of the high quality presets was the slowest step of all. This one looks almost the same
+    if (video_preset != VideoPreset::Custom && params.upscaler && params.upscaler->polar && !params.plane_upscaler)
+        params.plane_upscaler = &pl_filter_spline16;
     params.frame_mixer = effectiveFrameMixerConfig(&params);
     const bool content_timed = params.frame_mixer == nullptr;
     const bool mixer_active = params.frame_mixer != nullptr;
@@ -8102,6 +8106,12 @@ void QmlMainWindow::render()
             }
             break;
         }
+        // With half a pixel too much, as in most windows, the upscaler leaves the picture at almost
+        // the right size and libplacebo then filters all of it again
+        target_frame.crop.x0 = roundf(target_frame.crop.x0);
+        target_frame.crop.y0 = roundf(target_frame.crop.y0);
+        target_frame.crop.x1 = roundf(target_frame.crop.x1);
+        target_frame.crop.y1 = roundf(target_frame.crop.y1);
     }
     // Disable background transparency by default if the swapchain does not
     // appear to support alpha transaprency
