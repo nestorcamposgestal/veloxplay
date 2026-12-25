@@ -13,8 +13,8 @@
 class Settings;
 
 /**
- * Watches the connection during a stream and, once it is over, leaves a suggestion for the bitrate
- * of the next one. It never changes the bitrate by itself: the start screen asks, and Answer()
+ * If Settings::GetBitrateSuggestionEnabled(), watches the connection during a stream and, once it is
+ * over, leaves a suggestion for the bitrate of the next one. It sends nothing, and never changes the bitrate by itself: the start screen asks, and Answer()
  * applies the reply. Each kind of connection ("local_ps5", "remote_ps5"...) has its own bitrate.
  */
 class BitrateAdvice

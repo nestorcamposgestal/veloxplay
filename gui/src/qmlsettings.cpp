@@ -267,6 +267,20 @@ void QmlSettings::setWifiStreamingMode(bool enabled)
     emit wifiStreamingModeChanged();
 }
 
+bool QmlSettings::bitrateSuggestionEnabled() const
+{
+    return settings->GetBitrateSuggestionEnabled();
+}
+
+void QmlSettings::setBitrateSuggestionEnabled(bool enabled)
+{
+    settings->SetBitrateSuggestionEnabled(enabled);
+    if (!enabled)
+        settings->SetBitrateAdvice({});
+    emit bitrateSuggestionEnabledChanged();
+    emit bitrateSuggestionChanged();
+}
+
 QVariantMap QmlSettings::bitrateSuggestion() const
 {
     return BitrateAdvice::Pending(settings);
@@ -2005,6 +2019,7 @@ void QmlSettings::refreshAllKeys()
     emit bitrateRemotePS4Changed();
     emit bitrateLocalPS5Changed();
     emit bitrateRemotePS5Changed();
+    emit bitrateSuggestionEnabledChanged();
     emit bitrateSuggestionChanged();
     emit codecLocalPS5Changed();
     emit codecRemotePS5Changed();

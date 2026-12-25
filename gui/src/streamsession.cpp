@@ -479,7 +479,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
 
 	requested_bitrate = connect_info.video_profile.bitrate;
-	if(connect_info.settings)
+	if(connect_info.settings && connect_info.settings->GetBitrateSuggestionEnabled())
 		bitrate_advice = std::make_unique<BitrateAdvice>(connect_info.settings, connect_info.bitrate_connection,
 			connect_info.video_profile, log.GetChiakiLog());
 
@@ -578,6 +578,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	err = chiaki_session_init(&session, &chiaki_connect_info, GetChiakiLog());
 	if(err != CHIAKI_ERR_SUCCESS)
 		throw ChiakiException("Chiaki Session Init failed: " + QString::fromLocal8Bit(chiaki_error_string(err)));
+	session.stream_connection.connection_stats.enabled = bitrate_advice != nullptr;
 	ChiakiCtrlDisplaySink display_sink;
 	display_sink.user = this;
 	display_sink.cantdisplay_cb = CantDisplayCb;

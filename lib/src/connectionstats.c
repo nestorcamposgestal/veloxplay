@@ -40,6 +40,8 @@ CHIAKI_EXPORT void chiaki_connection_stats_fini(ChiakiConnectionStats *stats)
 
 CHIAKI_EXPORT void chiaki_connection_stats_frame_begin(ChiakiConnectionStats *stats, uint64_t now_us, uint32_t packets)
 {
+	if(!stats->enabled)
+		return;
 	stats->frame_start_us = now_us;
 	stats->frame_packets = packets;
 	stats->frame_whole = false;
@@ -47,6 +49,8 @@ CHIAKI_EXPORT void chiaki_connection_stats_frame_begin(ChiakiConnectionStats *st
 
 CHIAKI_EXPORT void chiaki_connection_stats_frame_whole(ChiakiConnectionStats *stats, uint64_t now_us, uint64_t bytes)
 {
+	if(!stats->frame_packets)
+		return;
 	stats->frame_whole = true;
 	stats->frame_arrival_us = now_us - stats->frame_start_us;
 	stats->frame_bytes = bytes;

@@ -111,6 +111,8 @@ void BitrateAdvice::Finish(ChiakiConnectionStats *stats, bool hardware_decoder)
 
 QVariantMap BitrateAdvice::Pending(Settings *settings)
 {
+	if(!settings->GetBitrateSuggestionEnabled())
+		return {};
 	const QJsonObject suggestion = settings->GetBitrateAdvice()[key_suggestion].toObject();
 	const unsigned int from = static_cast<unsigned int>(suggestion["from"].toInteger());
 	// It is about a bitrate that may have been changed since then

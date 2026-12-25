@@ -35,6 +35,8 @@ typedef struct chiaki_connection_counters_t
 
 typedef struct chiaki_connection_stats_t
 {
+	bool enabled; // to be set before the stream starts. Nothing is counted otherwise
+
 	ChiakiMutex mutex; // protects counters
 	ChiakiConnectionCounters counters;
 

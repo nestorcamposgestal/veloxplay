@@ -46,6 +46,7 @@ static ChiakiBitrateAdvice advise(uint32_t bitrate, uint32_t bitrate_max, Play p
 {
 	ChiakiConnectionStats stats;
 	munit_assert_int(chiaki_connection_stats_init(&stats), ==, CHIAKI_ERR_SUCCESS);
+	stats.enabled = true;
 	ChiakiBitrateAdvisor advisor;
 	chiaki_bitrate_advisor_init(&advisor, bitrate);
 	uint64_t now_us = 5 * SECOND_US;
@@ -128,6 +129,7 @@ static MunitResult test_pauses(const MunitParameter params[], void *user)
 {
 	ChiakiConnectionStats stats;
 	munit_assert_int(chiaki_connection_stats_init(&stats), ==, CHIAKI_ERR_SUCCESS);
+	stats.enabled = true;
 	ChiakiBitrateAdvisor advisor;
 	chiaki_bitrate_advisor_init(&advisor, 15000);
 	uint64_t now_us = SECOND_US;
@@ -160,6 +162,7 @@ static MunitResult test_counters(const MunitParameter params[], void *user)
 {
 	ChiakiConnectionStats stats;
 	munit_assert_int(chiaki_connection_stats_init(&stats), ==, CHIAKI_ERR_SUCCESS);
+	stats.enabled = true;
 
 	chiaki_connection_stats_frame_end(&stats, 0, 0); // before the first one
 	chiaki_connection_stats_frame_begin(&stats, 1000, 10);
@@ -214,22 +217,31 @@ static MunitResult test_video_receiver(const MunitParameter params[], void *user
 	profile.header_sz = 1;
 	chiaki_video_receiver_stream_info(&receiver, &profile, 1);
 
+	// Nothing is counted until it is asked for
+	for(uint16_t frame=1; frame<4; frame++)
+		for(uint16_t unit=0; unit<4; unit++)
+			receive(&receiver, frame, unit);
+	ChiakiConnectionCounters counters;
+	chiaki_connection_stats_get(stats, &counters);
+	const ChiakiConnectionCounters none = { 0 };
+	munit_assert_memory_equal(sizeof(none), &counters, &none);
+	stats->enabled = true;
+
 	// The first frame whole, the second one with a packet repaired, and the third one slow
 	for(uint16_t unit=0; unit<4; unit++)
-		receive(&receiver, 1, unit);
-	receive(&receiver, 2, 0);
-	receive(&receiver, 2, 2);
-	receive(&receiver, 2, 3);
-	receive(&receiver, 3, 0);
+		receive(&receiver, 4, unit);
+	receive(&receiver, 5, 0);
+	receive(&receiver, 5, 2);
+	receive(&receiver, 5, 3);
+	receive(&receiver, 6, 0);
 	const uint64_t start_us = chiaki_time_now_monotonic_us();
 	while(chiaki_time_now_monotonic_us() - start_us < 3000)
 		;
-	receive(&receiver, 3, 1);
-	receive(&receiver, 3, 2);
-	receive(&receiver, 3, 3);
-	receive(&receiver, 4, 0);
+	receive(&receiver, 6, 1);
+	receive(&receiver, 6, 2);
+	receive(&receiver, 6, 3);
+	receive(&receiver, 7, 0);
 
-	ChiakiConnectionCounters counters;
 	chiaki_connection_stats_get(stats, &counters);
 	munit_assert_uint64(counters.frames, ==, 3);
 	munit_assert_uint64(counters.frames_failed, ==, 0);

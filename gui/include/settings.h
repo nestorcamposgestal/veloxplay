@@ -399,6 +399,9 @@ class Settings : public QObject
 		/// connection is local_ps4, remote_ps4, local_ps5 or remote_ps5
 		void SetBitrate(const QString &connection, unsigned int bitrate);
 		ChiakiConnectVideoProfile GetVideoProfile(const QString &connection);
+		/// Whether to watch the connection during a stream and then suggest a bitrate
+		bool GetBitrateSuggestionEnabled() const       { return settings.value("settings/bitrate_suggestion", false).toBool(); }
+		void SetBitrateSuggestionEnabled(bool enabled) { settings.setValue("settings/bitrate_suggestion", enabled); }
 		/// Notes of BitrateAdvice
 		QJsonObject GetBitrateAdvice() const;
 		void SetBitrateAdvice(const QJsonObject &notes);

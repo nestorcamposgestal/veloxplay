@@ -189,11 +189,14 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not flush frame.");
 
 		ChiakiConnectionStats *connection_stats = &video_receiver->session->stream_connection.connection_stats;
-		if(video_receiver->frame_index_cur >= 0)
-			chiaki_connection_stats_frame_end(connection_stats,
-				video_receiver->frame_processor.units_source_received + video_receiver->frame_processor.units_fec_received,
-				(ChiakiSeqNum16)(frame_index - (ChiakiSeqNum16)video_receiver->frame_index_cur - 1));
-		chiaki_connection_stats_frame_begin(connection_stats, chiaki_time_now_monotonic_us(), packet->units_in_frame_total);
+		if(connection_stats->enabled)
+		{
+			if(video_receiver->frame_index_cur >= 0)
+				chiaki_connection_stats_frame_end(connection_stats,
+					video_receiver->frame_processor.units_source_received + video_receiver->frame_processor.units_fec_received,
+					(ChiakiSeqNum16)(frame_index - (ChiakiSeqNum16)video_receiver->frame_index_cur - 1));
+			chiaki_connection_stats_frame_begin(connection_stats, chiaki_time_now_monotonic_us(), packet->units_in_frame_total);
+		}
 
 		ChiakiSeqNum16 next_frame_expected = (ChiakiSeqNum16)(video_receiver->frame_index_prev_complete + 1);
 		if(chiaki_seq_num_16_gt(frame_index, next_frame_expected)
@@ -230,10 +233,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 {
 	uint8_t *frame;
 	size_t frame_size;
-	const uint64_t whole_us = chiaki_time_now_monotonic_us();
+	ChiakiConnectionStats *connection_stats = &video_receiver->session->stream_connection.connection_stats;
+	const uint64_t whole_us = connection_stats->enabled ? chiaki_time_now_monotonic_us() : 0;
 	ChiakiFrameProcessorFlushResult flush_result = chiaki_frame_processor_flush(&video_receiver->frame_processor, &frame, &frame_size);
 	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_SUCCESS || flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS)
-		chiaki_connection_stats_frame_whole(&video_receiver->session->stream_connection.connection_stats, whole_us, frame_size);
+		chiaki_connection_stats_frame_whole(connection_stats, whole_us, frame_size);
 
 	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED
 		|| flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED)

@@ -92,7 +92,7 @@ Item {
             : qsTr("A little less detail, but fewer cuts.");
         showConfirmDialog(qsTr("Bitrate Suggestion"),
             reason + "\n\n" + qsTr("Use %1 Mbps from the next connection?").arg(to) + "\n" + effect
-                + "\n\n" + qsTr("(Note: You can change it at any time in the Stream section of the settings.)"),
+                + "\n\n" + qsTr("(Note: You can change it, or turn off these suggestions, in the Stream section of the settings.)"),
             () => Chiaki.settings.answerBitrateSuggestion(true), () => Chiaki.settings.answerBitrateSuggestion(false));
     }
 

@@ -8,6 +8,7 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool remotePlayAsk READ remotePlayAsk WRITE setRemotePlayAsk NOTIFY remotePlayAskChanged)
     Q_PROPERTY(bool addSteamShortcutAsk READ addSteamShortcutAsk WRITE setAddSteamShortcutAsk NOTIFY addSteamShortcutAskChanged)
     Q_PROPERTY(bool hideCursor READ hideCursor WRITE setHideCursor NOTIFY hideCursorChanged)
+    Q_PROPERTY(bool bitrateSuggestionEnabled READ bitrateSuggestionEnabled WRITE setBitrateSuggestionEnabled NOTIFY bitrateSuggestionEnabledChanged)
     Q_PROPERTY(QVariantMap bitrateSuggestion READ bitrateSuggestion NOTIFY bitrateSuggestionChanged)
     Q_PROPERTY(bool streamButtons READ streamButtons WRITE setStreamButtons NOTIFY streamButtonsChanged)
     Q_PROPERTY(int audioVideoDisabled READ audioVideoDisabled WRITE setAudioVideoDisabled NOTIFY audioVideoDisabledChanged)
@@ -229,6 +230,8 @@ public:
     void setWifiStreamingMode(bool enabled);
 
     // What the last stream showed about the connection, see BitrateAdvice
+    bool bitrateSuggestionEnabled() const;
+    void setBitrateSuggestionEnabled(bool enabled);
     QVariantMap bitrateSuggestion() const;
     Q_INVOKABLE void answerBitrateSuggestion(bool accepted);
 
@@ -678,6 +681,7 @@ signals:
     void fpsRemotePS4Changed();
     void fpsLocalPS5Changed();
     void fpsRemotePS5Changed();
+    void bitrateSuggestionEnabledChanged();
     void bitrateSuggestionChanged();
     void bitrateLocalPS4Changed();
     void bitrateRemotePS4Changed();
