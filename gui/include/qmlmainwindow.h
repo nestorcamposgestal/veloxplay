@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "gpuload.h"
 #include "latencysummary.h"
 
 #include <QMutex>
@@ -240,6 +241,9 @@ private:
     bool throttleFramePresentation(double interval_s);
     void handleDeferredPresentWake(qint64 timer_fire_us);
     VideoPreset streamProfileVideoPreset() const;
+    // With the Quality profile, use the next lighter picture until the profile is chosen again
+    void lowerQuality();
+    void checkGpuLoad(uint64_t gpu_us, bool new_picture);
     bool enqueueDeferredSwap(qint64 submit_begin_us,
                              int queue_depth_at_submit,
                              int depth_limit,
@@ -540,6 +544,12 @@ private:
     QAtomicInteger<int> shown_source_height{0};
     QAtomicInteger<int> shown_output_height{0};
     uint64_t gpu_frame_ns = 0;
+    // Whether the graphics card keeps up. Only the render thread uses gpu_load
+    GpuLoad gpu_load;
+    QAtomicInteger<int> gpu_load_reset{0};
+    QAtomicInteger<int> gpu_too_much{0};
+    QAtomicInteger<quint32> frames_arrived{0};
+    int quality_lowered = 0; // How many times, for the Quality profile
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 

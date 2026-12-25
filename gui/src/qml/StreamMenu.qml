@@ -94,6 +94,23 @@ FocusScope {
         return value > 0 ? value.toFixed(1) : "–";
     }
 
+    // What to tell about the graphics card; empty if it keeps up
+    function graphicsNotice() {
+        const profile = Chiaki.settings.streamProfile;
+        // Quality is about to use a lighter picture by itself, until there is none
+        if (stats.gpuTooMuch && !(profile === 2 && stats.qualityLowered < 2)) {
+            return qsTr("Too heavy for your graphics card: each frame takes it %1 ms of the %2 there are, and some are skipped.")
+                    .arg(stats.gpu.toFixed(1)).arg(stats.frame.toFixed(1)) + " "
+                + (profile === 3 ? qsTr("Choose a lighter picture preset, or the Balanced profile.")
+                 : profile === 1 ? qsTr("Choose the Competitive profile.")
+                                 : qsTr("Make the window smaller, or close other apps that use it."));
+        }
+        if (stats.qualityLowered)
+            return qsTr("Your graphics card can't keep up with all of Quality, so the picture is the one of %1. To try again, choose the profile again.")
+                .arg(profileNames[stats.qualityLowered === 1 ? 1 : 0]);
+        return "";
+    }
+
     function hdrHelp() {
         const mode = Chiaki.settings.hdrMode;
         if (mode === 2)
@@ -235,6 +252,7 @@ FocusScope {
                 name: qsTr("Graphics")
                 unit: "ms"
                 value: menu.milliseconds(menu.stats.gpu)
+                warn: menu.stats.gpuTooMuch ?? false
             }
 
             StatTile {
@@ -285,9 +303,9 @@ FocusScope {
             top: top.bottom
             left: parent.left
             right: parent.right
-            bottom: helpText.top
+            bottom: noticeText.top
             topMargin: 8 * root.unit
-            bottomMargin: helpText.text ? 8 * root.unit : 0
+            bottomMargin: helpText.text || noticeText.text ? 8 * root.unit : 0
             leftMargin: 8 * root.unit
             rightMargin: 8 * root.unit
         }
@@ -409,6 +427,24 @@ FocusScope {
                 onActivated: menu.disconnectRequested()
             }
         }
+    }
+
+    // At the bottom, so that the rows don't move under the mouse when it appears
+    Text {
+        id: noticeText
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: helpText.top
+            leftMargin: 24 * root.unit
+            rightMargin: 20 * root.unit
+            bottomMargin: text && helpText.text ? 8 * root.unit : 0
+        }
+        height: text ? implicitHeight : 0
+        wrapMode: Text.Wrap
+        text: menu.graphicsNotice()
+        color: menu.stats.gpuTooMuch ? root.theme.warning : root.theme.text
+        font.pixelSize: 14 * root.unit
     }
 
     // What the current row does; it takes its place from the list only when there is something to say

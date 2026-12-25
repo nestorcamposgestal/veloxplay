@@ -27,7 +27,7 @@ Análisis completo: documento «Análisis de chiaki-ng: latencia, reescalado e i
 
 | | Competitivo | Equilibrado (por defecto) | Calidad |
 | --- | --- | --- | --- |
-| Reescalado | FSR o ninguno | FSR, o MWSR en gráficas integradas | FSRCNNX |
+| Reescalado | FSR o ninguno | FSR, o MWSR en gráficas integradas | FSRCNNX, o lo que la gráfica aguante |
 | Nitidez y filtros | Mínimos | Nitidez suave | Todos, deband incluido |
 | Sincronización | Sin vsync (tearing posible) | MAILBOX (o FIFO_LATEST_READY) | FIFO |
 | HDR (en «Automático») | No | Si la pantalla lo tiene encendido | Si la pantalla lo tiene encendido |
@@ -81,6 +81,10 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [ ] Criterio, pendiente de medir por Néstor: `[latency-summary]` igual con las métricas a la vista y sin ellas.
 - [x] Sugerencia de bitrate, sin modo automático y con un interruptor apagado de serie en Ajustes → Stream (decisión de Néstor). Apagada no cuenta nada; encendida solo cuenta lo que ya llega y no envía nada por la red. La consola solo acepta el máximo al conectar, así que la app mide la partida y, de vuelta en el inicio, propone otro valor para la siguiente conexión; solo cambia si se acepta. Sube como mucho un 50 % por vez, hasta 50 Mbps a 1080p, tras 2 minutos sin apenas pérdidas usando ya el bitrate actual, y nunca si calcula que un fotograma tardaría más de 2 ms de más en llegar. Baja un 30 % si hay pérdidas en el 5 % de los segundos o más. No propone subir con el perfil Competitive ni con decodificación por software. Un «No», o un bitrate que dio pérdidas, se recuerda 14 días. Las reglas están en `lib/src/connectionstats.c`, con pruebas; cada partida deja una línea `[bitrate]` en el log.
 - [ ] Criterio, pendiente de probar por Néstor: con la sugerencia encendida y tras una partida, la línea `[bitrate]` es coherente con lo que se vio. Interesa sobre todo `arrival_p95_ms` (lo que tarda en llegar un fotograma): aquí no hay consola con la que comprobar cuánto da, y de ello dependen las sugerencias de subir.
+- [x] Quality se adapta: con ella, la gráfica de Néstor tardaba 22,3 ms por fotograma de los 16,7 que hay a 60 fps y la partida iba a 20-28 fps. Si la gráfica no llega durante 3 segundos seguidos, pasa sola a la imagen de Balanced y, si aún no basta, a la de Competitive. Solo baja: vuelve a intentarlo al elegir otra vez el perfil o al abrir la app. La regla está en `gui/include/gpuload.h`; pide a la vez que la gráfica vaya justa y que se salten fotogramas, para no confundirla con una red lenta. Cada bajada deja `[profile] quality lowered` en el log.
+- [x] Aviso en el menú de la partida cuando lo elegido es demasiado para la gráfica, con qué poner en su lugar.
+- [x] En el menú de la partida, un clic en una opción solo la selecciona; con el ratón se cambia con sus flechas. Antes cualquier clic la cambiaba y se quedaba guardado, también para el chiaki-ng original si comparten el ajuste (como *Picture preset*).
+- [ ] Criterio, pendiente de probar por Néstor: con Quality, la partida vuelve a unos 60 fps en unos 5 segundos.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
 ### 6. Mac con Metal y MetalFX (aplazada)
