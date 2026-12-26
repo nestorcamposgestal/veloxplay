@@ -6187,8 +6187,10 @@ void QmlMainWindow::logPresentState()
 
 void QmlMainWindow::checkGpuLoad(uint64_t gpu_us, bool new_picture)
 {
-    if (gpu_load_reset.fetchAndStoreRelaxed(0) != 0)
+    if (gpu_load_reset.fetchAndStoreRelaxed(0) != 0) {
         gpu_load.Reset();
+        logged_composition.clear(); // every session has its own log
+    }
     gpu_load.Drawn(chiaki_time_now_monotonic_us(), gpu_us, static_cast<uint64_t>(stream_configured_frame_interval_ms * 1000.0),
                    frames_arrived.loadRelaxed(), bypass_frame_queue, new_picture);
     const int too_much = gpu_load.TooMuch() ? 1 : 0;
@@ -6333,6 +6335,19 @@ void QmlMainWindow::updateD3D11PresentMode()
         .arg(d3d11->tearingSupported() ? 1 : 0)
         .arg(Settings::GetDisplayHdrSupport())
         .arg(d3d11_swapchain_state);
+}
+
+void QmlMainWindow::logComposition()
+{
+    const char *composition = d3d11->composition();
+    if (!composition)
+        return;
+    const QString state = QStringLiteral("composition=%1 window=%2x%3")
+        .arg(QLatin1String(composition)).arg(swapchain_size.width()).arg(swapchain_size.height());
+    if (state == logged_composition)
+        return;
+    logged_composition = state;
+    qCInfo(chiakiGui).noquote() << "[present]" << state;
 }
 #endif
 
@@ -8340,6 +8355,10 @@ void QmlMainWindow::render()
                 qCInfo(chiakiGui).noquote() << "[gpu-passes] average ms of each step:" << gpu_passes.list;
             gpu_passes_logged_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
             gpu_passes.list.clear();
+#if defined(Q_OS_WIN)
+            if (render_backend == RenderBackend::D3D11)
+                logComposition();
+#endif
         }
     }
     {

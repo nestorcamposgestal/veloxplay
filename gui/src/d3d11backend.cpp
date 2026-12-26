@@ -387,6 +387,24 @@ HRESULT D3D11Backend::present()
 	return hr;
 }
 
+const char *D3D11Backend::composition() const
+{
+	ComPtr<IDXGISwapChainMedia> media;
+	DXGI_FRAME_STATISTICS_MEDIA statistics = {};
+	// It fails once after a change in the display. Asking again right away would work, but with a
+	// wrong answer.
+	if(!dxgi_swapchain || FAILED(dxgi_swapchain.As(&media)) || FAILED(media->GetFrameStatisticsMedia(&statistics)))
+		return nullptr;
+	switch(statistics.CompositionMode)
+	{
+		case DXGI_FRAME_PRESENTATION_MODE_COMPOSED: return "composed";
+		case DXGI_FRAME_PRESENTATION_MODE_OVERLAY: return "overlay";
+		case DXGI_FRAME_PRESENTATION_MODE_NONE: return "none";
+		case DXGI_FRAME_PRESENTATION_MODE_COMPOSITION_FAILURE: return "failed";
+	}
+	return nullptr;
+}
+
 pl_tex D3D11Backend::createQuickTexture(const QSize &size)
 {
 	D3D11_TEXTURE2D_DESC desc = {};

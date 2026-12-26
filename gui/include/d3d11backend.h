@@ -84,6 +84,9 @@ class D3D11Backend
 		void waitForDisplay();
 		// Returns the result of IDXGISwapChain::Present
 		HRESULT present();
+		// How Windows puts the window on the screen, or null if it doesn't say. With "composed" the
+		// graphics card copies the window first; with "overlay" and "none" it doesn't.
+		const char *composition() const;
 		// S_OK while the device works, otherwise why it was lost
 		HRESULT deviceStatus() const { return dev->GetDeviceRemovedReason(); }
 

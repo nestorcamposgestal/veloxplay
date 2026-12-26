@@ -267,6 +267,7 @@ private:
     void setStreamMaxFPS(unsigned int max_fps);
 #if defined(Q_OS_WIN)
     void updateD3D11PresentMode();
+    void logComposition();
     void handleD3D11Lost(const QString &reason);
 #endif
     void createSwapchain();
@@ -412,6 +413,7 @@ private:
     D3D11Backend *d3d11 = nullptr; // Windows only
     pl_color_space d3d11_color_hint = {};
     QString d3d11_swapchain_state; // guarded by present_state_mutex
+    QString logged_composition; // render thread only
     pl_swapchain placebo_swapchain = {};
     pl_renderer placebo_renderer = {};
     pl_queue placebo_queue = {};
