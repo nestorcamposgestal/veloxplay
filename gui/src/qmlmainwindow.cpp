@@ -2462,15 +2462,16 @@ static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
     }
 }
 
-// Whether an item or any of those inside it has something to draw
-static bool draws_anything(const QQuickItem *item)
+// Grows the area until it holds everything that an item and those inside it draw
+static void add_drawn_area(const QQuickItem *item, QRectF &area)
 {
     if (!item->isVisible() || item->opacity() <= 0.0)
-        return false;
-    if (item->flags().testFlag(QQuickItem::ItemHasContents))
-        return true;
+        return;
+    if (item->flags().testFlag(QQuickItem::ItemHasContents)) // The bounds of a text can be larger than its item
+        area |= item->mapRectToScene(item->boundingRect() | QRectF(0.0, 0.0, item->width(), item->height()));
     const QList<QQuickItem *> children = item->childItems();
-    return std::any_of(children.cbegin(), children.cend(), draws_anything);
+    for (const QQuickItem *child : children)
+        add_drawn_area(child, area);
 }
 
 static void clearQuickOpenGLTarget(QOpenGLFramebufferObject *fbo)
@@ -6770,7 +6771,19 @@ void QmlMainWindow::sync()
         return;
     const qint64 sync_quick_render_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_need_render.storeRelaxed(quick_render->sync() ? 1 : 0);
-    interface_visible = draws_anything(quick_window->contentItem());
+    QRectF drawn_area;
+    add_drawn_area(quick_window->contentItem(), drawn_area);
+    interface_area = {};
+    if (!drawn_area.isEmpty() && quick_window->width() > 0 && quick_window->height() > 0) {
+        constexpr int margin = 32; // For the shadows and smooth edges that go outside an item
+        const qreal scale_x = static_cast<qreal>(swapchain_size.width()) / quick_window->width();
+        const qreal scale_y = static_cast<qreal>(swapchain_size.height()) / quick_window->height();
+        interface_area = QRectF(drawn_area.x() * scale_x, drawn_area.y() * scale_y,
+                                drawn_area.width() * scale_x, drawn_area.height() * scale_y)
+                             .toAlignedRect()
+                             .adjusted(-margin, -margin, margin, margin)
+                         & QRect({}, swapchain_size);
+    }
     const qint64 sync_quick_render_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (sync_quick_render_end_us >= sync_quick_render_begin_us) {
         const qint64 sync_quick_render_us = sync_quick_render_end_us - sync_quick_render_begin_us;
@@ -7989,13 +8002,22 @@ void QmlMainWindow::render()
         finalize_render();
         return;
     }
-    struct pl_overlay_part overlay_part = {
-        .src = {0, 0, static_cast<float>(swapchain_size.width()), static_cast<float>(swapchain_size.height())},
-        .dst = {0, 0, static_cast<float>(swapchain_size.width()), static_cast<float>(swapchain_size.height())},
+    // Most of the time during a game the interface has little or nothing to show, and mixing it with the
+    // whole picture would only take time from the graphics card
+    const QRect interface_part = interface_area & QRect({}, swapchain_size);
+    const pl_rect2df interface_rect = {
+        static_cast<float>(interface_part.x()),
+        static_cast<float>(interface_part.y()),
+        static_cast<float>(interface_part.x() + interface_part.width()),
+        static_cast<float>(interface_part.y() + interface_part.height()),
     };
-    if (render_backend == RenderBackend::OpenGL) {
-        overlay_part.src.y0 = static_cast<float>(swapchain_size.height());
-        overlay_part.src.y1 = 0.0f;
+    struct pl_overlay_part overlay_part = {
+        .src = interface_rect,
+        .dst = interface_rect,
+    };
+    if (render_backend == RenderBackend::OpenGL) { // Upside down there
+        overlay_part.src.y0 = static_cast<float>(swapchain_size.height()) - interface_rect.y0;
+        overlay_part.src.y1 = static_cast<float>(swapchain_size.height()) - interface_rect.y1;
     }
     struct pl_color_repr overlay_repr = pl_color_repr_rgb;
     overlay_repr.alpha = PL_ALPHA_PREMULTIPLIED;
@@ -8006,9 +8028,7 @@ void QmlMainWindow::render()
         .parts = &overlay_part,
         .num_parts = 1,
     };
-    // Most of the time during a game the interface has nothing to show, and mixing it with the picture
-    // would only take time from the graphics card
-    if (interface_visible) {
+    if (!interface_part.isEmpty()) {
         target_frame.overlays = &overlay;
         target_frame.num_overlays = 1;
     }

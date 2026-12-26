@@ -500,7 +500,7 @@ private:
     bool quick_frame = false;
     QAtomicInteger<int> quick_need_sync = 0;
     QAtomicInteger<int> quick_need_render = 0;
-    bool interface_visible = true; // Render thread only
+    QRect interface_area; // Where the interface has something to show, in pixels. Render thread only
     qint64 quick_begin_wait_last_us = 0;
     int quick_render_skip_next = 0;
     QAtomicInteger<int> update_pending = 0;
