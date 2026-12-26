@@ -25,7 +25,7 @@ qint64 Now()
 // The stored value while it is recent, or 0
 unsigned int Recent(const QJsonObject &notes, const QString &name)
 {
-	return notes[name + "_until"].toInteger() > Now() ? static_cast<unsigned int>(notes[name].toInteger()) : 0;
+	return notes.value(name + "_until").toInteger() > Now() ? static_cast<unsigned int>(notes.value(name).toInteger()) : 0;
 }
 
 void Remember(QJsonObject &notes, const QString &name, unsigned int bitrate)
@@ -56,7 +56,7 @@ void BitrateAdvice::Finish(ChiakiConnectionStats *stats, bool hardware_decoder)
 
 	// {"suggestion": {...}, "local_ps5": {"too_much": kbps, "no_raise": kbps, "no_lower": kbps, "..._until": time}}
 	QJsonObject advice_notes = settings->GetBitrateAdvice();
-	QJsonObject notes = advice_notes[connection].toObject();
+	QJsonObject notes = advice_notes.value(connection).toObject();
 
 	unsigned int bitrate_max = chiaki_bitrate_advice_max(profile.height);
 	if(const unsigned int too_much = Recent(notes, "too_much"))
@@ -104,7 +104,7 @@ void BitrateAdvice::Finish(ChiakiConnectionStats *stats, bool hardware_decoder)
 		};
 	}
 	else if(advice.reason != CHIAKI_BITRATE_ADVICE_TOO_SHORT
-		&& advice_notes[key_suggestion].toObject()["connection"].toString() == connection)
+		&& advice_notes.value(key_suggestion).toObject().value("connection").toString() == connection)
 		advice_notes.remove(key_suggestion); // an older one that was not answered and no longer holds
 	settings->SetBitrateAdvice(advice_notes);
 }
@@ -135,7 +135,7 @@ void BitrateAdvice::Answer(Settings *settings, bool accepted)
 		settings->SetBitrate(connection, to);
 	else
 	{
-		QJsonObject notes = advice_notes[connection].toObject();
+		QJsonObject notes = advice_notes.value(connection).toObject();
 		Remember(notes, to > from ? "no_raise" : "no_lower", from);
 		advice_notes[connection] = notes;
 	}

@@ -426,40 +426,46 @@ FocusScope {
         }
     }
 
-    // At the bottom, so that the rows don't move under the mouse when it appears
-    Text {
-        id: noticeText
+    // It takes its place from the list only when there is something to say
+    component Note: Item {
+        property alias text: words.text
+        property alias color: words.color
         anchors {
             left: parent.left
             right: parent.right
-            bottom: helpText.top
             leftMargin: 24 * root.unit
             rightMargin: 20 * root.unit
-            bottomMargin: text && helpText.text ? 8 * root.unit : 0
         }
-        height: text ? implicitHeight : 0
-        wrapMode: Text.Wrap
-        text: menu.graphicsNotice()
-        color: menu.stats.gpuTooMuch ? root.theme.warning : root.theme.text
-        font.pixelSize: 14 * root.unit
+        height: text ? words.implicitHeight : 0
+
+        Text {
+            id: words
+            width: parent.width
+            wrapMode: Text.Wrap
+            font.pixelSize: 14 * root.unit
+        }
     }
 
-    // What the current row does; it takes its place from the list only when there is something to say
-    Text {
+    // At the bottom, so that the rows don't move under the mouse when it appears
+    Note {
+        id: noticeText
+        anchors {
+            bottom: helpText.top
+            bottomMargin: text && helpText.text ? 8 * root.unit : 0
+        }
+        text: menu.graphicsNotice()
+        color: menu.stats.gpuTooMuch ? root.theme.warning : root.theme.text
+    }
+
+    // What the current row does
+    Note {
         id: helpText
         anchors {
-            left: parent.left
-            right: parent.right
             bottom: hints.top
-            leftMargin: 24 * root.unit
-            rightMargin: 20 * root.unit
             bottomMargin: 6 * root.unit
         }
-        height: text ? implicitHeight : 0
-        wrapMode: Text.Wrap
         text: menu.currentList.current ? menu.currentList.current.help : ""
         color: root.theme.textDim
-        font.pixelSize: 14 * root.unit
     }
 
     Row {
