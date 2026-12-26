@@ -8,7 +8,7 @@ compilar ni para usar la aplicación.
 ## Repetirlo
 
 Con `ffmpeg` (con libx265), `curl`, fuentes instaladas (`fc-list`) y un entorno de Python con `torch`,
-`numpy` y `pillow`. No hace falta una gráfica: con 4 núcleos son unos 20 minutos, aparte de la descarga.
+`numpy` y `pillow`. No hace falta una gráfica: con 4 núcleos son unos 25 minutos, aparte de la descarga.
 
 ```bash
 python3 scripts/upscaler/material.py /carpeta/fuera/del/repo
@@ -39,6 +39,10 @@ python3 scripts/upscaler/train.py /carpeta/fuera/del/repo gui/res/shaders/VeloxS
   Direct3D tarda un 50 % más en preparar los *shaders* la primera vez.
 - **El objetivo es algo más nítido que el original** (`--sharpen`, `--sigma`, `--limit`), con un tope para
   que los bordes no saquen halos. Una red pequeña a la que se le pide el original exacto lo deja blando.
+- **Lo que cambia al moverse la imagen se deja como está.** Los bloques caen en otro sitio con cada píxel
+  que se mueve la imagen, y el resultado varía un poco (1,3 niveles de 255 de media cuadrática). Se probó a
+  penalizarlo en el entrenamiento: desaparece, pero el detalle que se mantiene en movimiento baja del 58 % al
+  43 % del original, lo mismo que da FSRCNNX8, y el parpadeo solo de 2,4 a 2,1 niveles (FSRCNNX8, 1,7).
 - **Solo dobla la luma.** El color sale de cómo sigue a la luma alrededor de cada punto, sin red.
 
 ## Origen de las imágenes
