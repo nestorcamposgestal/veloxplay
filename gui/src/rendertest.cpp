@@ -4,6 +4,7 @@
 #include "d3d11backend.h"
 
 #include <QLoggingCategory>
+#include <QRandomGenerator>
 
 #include <chiaki/time.h>
 
@@ -47,8 +48,11 @@ bool RenderTest::playOnce(double interval_us, uint64_t &next_us)
 		const uint64_t now_us = chiaki_time_now_monotonic_us();
 		if(end_us && now_us >= end_us)
 			requestInterruption();
-		if(next_us > now_us)
-			QThread::usleep(static_cast<unsigned long>(next_us - now_us));
+		// Frames from a network don't come at even intervals
+		static const uint32_t jitter_us = static_cast<uint32_t>(qMax(0, qEnvironmentVariableIntValue("CHIAKI_RENDER_TEST_JITTER_US")));
+		const uint64_t due_us = next_us + (jitter_us ? QRandomGenerator::global()->bounded(jitter_us) : 0);
+		if(due_us > now_us)
+			QThread::usleep(static_cast<unsigned long>(due_us - now_us));
 		next_us += static_cast<uint64_t>(interval_us);
 		static const uint64_t arrival_us = qEnvironmentVariableIntValue("CHIAKI_RENDER_TEST_ARRIVAL_US");
 		static const uint64_t lose = qEnvironmentVariableIntValue("CHIAKI_RENDER_TEST_LOSE");

@@ -83,6 +83,9 @@ $DEV/screens.sh /tmp/partida "1280 720" ctrl_o+wait2 Down+Right Escape
 # la sugerencia de bitrate (setting.sh bitrate_suggestion true)
 # CHIAKI_RENDER_TEST_D3D11=1 entrega los fotogramas como el decodificador de Direct3D 11: en texturas
 # con relleno (1152 líneas para 1080p). Con "copy", en texturas que libplacebo tiene que copiar
+# CHIAKI_RENDER_TEST_JITTER_US=8000 retrasa cada fotograma al azar hasta 8 ms, como una red. Para ver si
+# se reparten bien, mira frames=, replaced= y repeated= en [latency-summary], en una ventana pequeña
+# (480x270) para que dé tiempo a dibujarlos todos sin gráfica
 ```
 
 El log de cada partida queda en
