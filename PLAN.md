@@ -86,7 +86,9 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [x] En el menú de la partida, un clic en una opción solo la selecciona; con el ratón se cambia con sus flechas. Antes cualquier clic la cambiaba y se quedaba guardado, también para el chiaki-ng original si comparten el ajuste (como *Picture preset*).
 - [x] Dibujar cuesta la mitad en Quality. La imagen se redondea a píxeles enteros: en casi todas las ventanas sobraba menos de un píxel y libplacebo volvía a filtrarla entera después del reescalador (con pantalla completa no pasaba). Y el color se amplía con `spline16` en vez del filtro polar. Con el vídeo de prueba en una ventana de 1517x853: Quality de 120 a 62 ms, Balanced a 2560x1430 de 249 a 149 ms. Son tiempos de Wine sin gráfica: valen para comparar, no como medida.
 - [x] El log dice cada 10 s cuánto tarda la gráfica en cada paso (`[gpu-passes]`), para comparar Direct3D 11 y Vulkan en el PC de Néstor.
-- [ ] Criterio, pendiente de medir por Néstor: con el mismo perfil y tamaño de ventana, Direct3D 11 no tarda más que Vulkan (*Graphics* en el menú).
+- [x] Criterio: con el mismo perfil y tamaño de ventana, Direct3D 11 no tarda más que Vulkan. Medido por Néstor en Quality a 4K: 28,6 ms con Direct3D 11 y 41,7 ms con Vulkan. Es una sola medida de cada uno y el reloj de la gráfica varía.
+- [x] FSRCNNX8 en menos pasos (`gui/src/fsrcnnx.cpp`): en el log de Néstor se llevaba 29 de los 41 ms de cada fotograma. Son los mismos cálculos en *compute shaders*, con cuatro píxeles a la vez y convoluciones de Winograd: 6 pasos en lugar de 13. La imagen es la misma (más de 64 dB de parecido). Si la gráfica no puede con ellos o fallan, se usa el shader de mpv de antes.
+- [ ] Criterio, pendiente de medir por Néstor: Quality con Direct3D 11 a 4K baja de 16,7 ms (*Graphics* en el menú) y llega a 60 fps.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
 ### 6. Mac con Metal y MetalFX (aplazada)

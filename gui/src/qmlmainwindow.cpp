@@ -2671,6 +2671,7 @@ QmlMainWindow::~QmlMainWindow()
     pl_mpv_user_shader_destroy(&sgsr_hook);
     pl_mpv_user_shader_destroy(&rcas_luma_hook);
     pl_mpv_user_shader_destroy(&rcas_rgb_hook);
+    fast_fsrcnnx_8.reset();
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -5548,10 +5549,39 @@ renderer_backend_ready:
     connect(this, &QWindow::screenChanged, this, &QmlMainWindow::updateDisplayHdr);
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
-
+    loadFastFsrcnnx();
 
     setVideoPreset(streamProfileVideoPreset());
     setZoomFactor(settings->GetZoomFactor());
+}
+
+// Whether the shaders can calculate with 16 bits
+bool QmlMainWindow::hasHalfFloats() const
+{
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->halfFloats();
+#endif
+    if (render_backend != RenderBackend::Vulkan || !placebo_vulkan)
+        return false;
+    for (auto *feature = static_cast<const VkBaseInStructure *>(placebo_vulkan->features->pNext); feature; feature = feature->pNext) {
+        if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+            return reinterpret_cast<const VkPhysicalDeviceVulkan12Features *>(feature)->shaderFloat16;
+        if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES)
+            return reinterpret_cast<const VkPhysicalDeviceShaderFloat16Int8Features *>(feature)->shaderFloat16;
+    }
+    return false;
+}
+
+void QmlMainWindow::loadFastFsrcnnx()
+{
+    QFile file(QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+    const bool half_floats = hasHalfFloats();
+    fast_fsrcnnx_8 = Fsrcnnx::Create(placeboGpu(), QString::fromUtf8(file.readAll()), half_floats);
+    qCInfo(chiakiGui).nospace() << "[upscaler] FSRCNNX8 compute_shaders=" << (fast_fsrcnnx_8 ? 1 : 0)
+        << " half_floats=" << (half_floats ? 1 : 0);
 }
 
 void QmlMainWindow::drainRenderThread()
@@ -8126,9 +8156,13 @@ void QmlMainWindow::render()
         const float dst_height = fabsf(pl_rect_h(target_frame.crop));
         if (src_width > 0.0f && src_height > 0.0f) {
             const float upscale_factor = qMin(dst_width / src_width, dst_height / src_height);
+            if (fast_fsrcnnx_8 && fast_fsrcnnx_8->Failed()) {
+                qCWarning(chiakiGui) << "[upscaler] FSRCNNX8 failed as compute shaders, using the mpv shader";
+                fast_fsrcnnx_8.reset();
+            }
             const SpatialHooks spatial_hooks = {
                 { fsr_hook, "FSR" },
-                { fsrcnnx_hook_8, "FSRCNNX8" },
+                { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8" },
                 { fsrcnnx_hook_16, "FSRCNNX16" },
                 { mwsr_hook, "MWSR" },
                 { sgsr_hook, "SGSR" },
@@ -8172,6 +8206,8 @@ void QmlMainWindow::render()
                 << " source_height=" << fabsf(pl_rect_h(hint_frame->crop))
                 << " output_height=" << fabsf(pl_rect_h(target_frame.crop))
                 << " integrated_gpu=" << (integrated_gpu ? 1 : 0)
+                << " compute_shaders=" << (fast_fsrcnnx_8 && spatial_hook.hook == fast_fsrcnnx_8->Hook() ? 1 : 0)
+                << " half_floats=" << (hasHalfFloats() ? 1 : 0)
                 << " sharpness=" << sharpness_percent;
         }
         // The times are of an earlier frame: the graphics card reports them when it finishes

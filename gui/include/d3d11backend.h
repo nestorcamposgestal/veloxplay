@@ -62,6 +62,8 @@ class D3D11Backend
 		ID3D11DeviceContext *context() const { return ctx.Get(); }
 		unsigned int vendorId() const { return adapter_desc.VendorId; }
 		bool integratedGpu() const { return integrated; }
+		// Whether the shaders can calculate with 16 bits
+		bool halfFloats() const { return half_floats; }
 
 		// D3D11VA context on this device, or null if it can't decode video. Owned by the backend.
 		AVBufferRef *hwDeviceCtx();
@@ -104,6 +106,7 @@ class D3D11Backend
 		DXGI_ADAPTER_DESC1 adapter_desc = {};
 		pl_d3d11 placebo = {};
 		bool integrated = false;
+		bool half_floats = false;
 		bool tearing = false;
 
 		Microsoft::WRL::ComPtr<IDXGISwapChain1> dxgi_swapchain;

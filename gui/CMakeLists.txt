@@ -57,8 +57,10 @@ set(SOURCE_FILES
 	include/threadpriority.h
 	include/latencysummary.h
 	include/gpuload.h
+	include/fsrcnnx.h
 	src/threadpriority.cpp
 	src/latencysummary.cpp
+	src/fsrcnnx.cpp
 	include/wifistreaming.h
 	src/wifistreaming.cpp
 	include/bitrateadvice.h

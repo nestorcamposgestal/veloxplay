@@ -80,6 +80,10 @@ D3D11Backend *D3D11Backend::create(pl_log log, QString *error)
 	if(SUCCEEDED(backend->dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options2, sizeof(options2))))
 		backend->integrated = options2.UnifiedMemoryArchitecture;
 
+	D3D11_FEATURE_DATA_SHADER_MIN_PRECISION_SUPPORT precision = {};
+	if(SUCCEEDED(backend->dev->CheckFeatureSupport(D3D11_FEATURE_SHADER_MIN_PRECISION_SUPPORT, &precision, sizeof(precision))))
+		backend->half_floats = precision.AllOtherShaderStagesMinPrecision & D3D11_SHADER_MIN_PRECISION_16_BIT;
+
 	struct pl_d3d11_params params = {};
 	params.device = backend->dev.Get();
 	params.allow_software = true;
@@ -88,12 +92,13 @@ D3D11Backend *D3D11Backend::create(pl_log log, QString *error)
 		return fail(QStringLiteral("libplacebo could not use the Direct3D 11 device"));
 
 	qCInfo(chiakiGui).noquote() << QStringLiteral(
-		"[d3d11] adapter=\"%1\" vendor=%2 feature_level=%3 integrated=%4 tearing_supported=%5")
+		"[d3d11] adapter=\"%1\" vendor=%2 feature_level=%3 integrated=%4 tearing_supported=%5 half_floats=%6")
 		.arg(QString::fromWCharArray(backend->adapter_desc.Description))
 		.arg(backend->adapter_desc.VendorId, 4, 16, QLatin1Char('0'))
 		.arg(static_cast<int>(level), 0, 16)
 		.arg(backend->integrated ? 1 : 0)
-		.arg(backend->tearing ? 1 : 0);
+		.arg(backend->tearing ? 1 : 0)
+		.arg(backend->half_floats ? 1 : 0);
 	return backend.release();
 }
 

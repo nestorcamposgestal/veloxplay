@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "fsrcnnx.h"
 #include "gpuload.h"
 #include "latencysummary.h"
 
@@ -12,6 +13,7 @@
 #include <QLoggingCategory>
 #include <deque>
 #include <atomic>
+#include <memory>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -269,6 +271,8 @@ private:
     void resizeSwapchain();
     void updateSwapchain();
     void drainRenderThread();
+    void loadFastFsrcnnx();
+    bool hasHalfFloats() const;
     void sync();
     void beginFrame();
     void endFrame();
@@ -555,6 +559,8 @@ private:
     QAtomicInteger<int> gpu_too_much{0};
     QAtomicInteger<quint32> frames_arrived{0};
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
+    // The same upscaler, much faster. The one above is for the cards that can't run it.
+    std::unique_ptr<Fsrcnnx> fast_fsrcnnx_8;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 
     struct {
