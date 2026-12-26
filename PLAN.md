@@ -89,6 +89,7 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [x] Criterio: con el mismo perfil y tamaño de ventana, Direct3D 11 no tarda más que Vulkan. Medido por Néstor en Quality a 4K: 28,6 ms con Direct3D 11 y 41,7 ms con Vulkan. Es una sola medida de cada uno y el reloj de la gráfica varía.
 - [x] FSRCNNX8 en menos pasos (`gui/src/fsrcnnx.cpp`): en el log de Néstor se llevaba 29 de los 41 ms de cada fotograma. Son los mismos cálculos en *compute shaders*, con cuatro píxeles a la vez y convoluciones de Winograd: 6 pasos en lugar de 13. La imagen es la misma (más de 64 dB de parecido). Si la gráfica no puede con ellos o fallan, se usa el shader de mpv de antes.
 - [x] FSR, SGSR y FSRCNNX16 ya no estiran la imagen dos veces cuando el decodificador entrega texturas con relleno (`gui/src/lumacrop.cpp`): FFmpeg alinea el H.265 de Direct3D 11 a 128 líneas y esos shaders daban el tamaño de la ventana a la textura entera, no a la imagen.
+- [x] La capa de la interfaz no se dibuja mientras no hay nada en pantalla: 0,9 ms por fotograma en el log de Néstor, en todos los perfiles.
 - [ ] Criterio, pendiente de medir por Néstor: Quality con Direct3D 11 a 4K baja de 16,7 ms (*Graphics* en el menú) y llega a 60 fps.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 

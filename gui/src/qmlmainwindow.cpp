@@ -2462,6 +2462,17 @@ static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
     }
 }
 
+// Whether an item or any of those inside it has something to draw
+static bool draws_anything(const QQuickItem *item)
+{
+    if (!item->isVisible() || item->opacity() <= 0.0)
+        return false;
+    if (item->flags().testFlag(QQuickItem::ItemHasContents))
+        return true;
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.cbegin(), children.cend(), draws_anything);
+}
+
 static void clearQuickOpenGLTarget(QOpenGLFramebufferObject *fbo)
 {
     if (!fbo)
@@ -6759,6 +6770,7 @@ void QmlMainWindow::sync()
         return;
     const qint64 sync_quick_render_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_need_render.storeRelaxed(quick_render->sync() ? 1 : 0);
+    interface_visible = draws_anything(quick_window->contentItem());
     const qint64 sync_quick_render_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (sync_quick_render_end_us >= sync_quick_render_begin_us) {
         const qint64 sync_quick_render_us = sync_quick_render_end_us - sync_quick_render_begin_us;
@@ -7994,8 +8006,12 @@ void QmlMainWindow::render()
         .parts = &overlay_part,
         .num_parts = 1,
     };
-    target_frame.overlays = &overlay;
-    target_frame.num_overlays = 1;
+    // Most of the time during a game the interface has nothing to show, and mixing it with the picture
+    // would only take time from the graphics card
+    if (interface_visible) {
+        target_frame.overlays = &overlay;
+        target_frame.num_overlays = 1;
+    }
     if(target_prim)
     {
         target_frame.color.primaries = static_cast<pl_color_primaries>(target_prim);
