@@ -71,6 +71,8 @@ void RenderTest::uploadToD3D11(D3D11Backend *d3d11, AVFrame *&frame)
 {
 	static const QByteArray mode = qgetenv("CHIAKI_RENDER_TEST_D3D11");
 	const bool ten_bit = frame->format == AV_PIX_FMT_YUV420P10;
+	// What FFmpeg does with H.265: 1080p comes in textures of 1152 lines
+	static constexpr int alignment = 128;
 	if(!d3d11 || mode.isEmpty() || (frame->format != AV_PIX_FMT_YUV420P && !ten_bit))
 		return;
 
@@ -88,8 +90,8 @@ void RenderTest::uploadToD3D11(D3D11Backend *d3d11, AVFrame *&frame)
 		auto *frames = reinterpret_cast<AVHWFramesContext *>(frames_ref->data);
 		frames->format = AV_PIX_FMT_D3D11;
 		frames->sw_format = ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-		frames->width = FFALIGN(frame->width, 16);
-		frames->height = FFALIGN(frame->height, 16);
+		frames->width = FFALIGN(frame->width, alignment);
+		frames->height = FFALIGN(frame->height, alignment);
 		static_cast<AVD3D11VAFramesContext *>(frames->hwctx)->BindFlags =
 			mode == "copy" ? D3D11_BIND_RENDER_TARGET : D3D11_BIND_SHADER_RESOURCE;
 		if(av_hwframe_ctx_init(frames_ref) < 0)
@@ -102,8 +104,8 @@ void RenderTest::uploadToD3D11(D3D11Backend *d3d11, AVFrame *&frame)
 
 	AVFrame *planar = av_frame_alloc();
 	planar->format = ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-	planar->width = FFALIGN(frame->width, 16);
-	planar->height = FFALIGN(frame->height, 16);
+	planar->width = FFALIGN(frame->width, alignment);
+	planar->height = FFALIGN(frame->height, alignment);
 	av_frame_get_buffer(planar, 0);
 	for(int y = 0; y < frame->height; y++)
 	{

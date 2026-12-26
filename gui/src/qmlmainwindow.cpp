@@ -5,6 +5,7 @@
 #include "chiaki/time.h"
 #include "streamsession.h"
 #include "threadpriority.h"
+#include "lumacrop.h"
 #include "d3d11backend.h"
 
 #include <qpa/qplatformnativeinterface.h>
@@ -2404,6 +2405,7 @@ struct SpatialHook
 {
     const struct pl_hook *hook = nullptr;
     const char *name = "none"; // For the log
+    bool scales_padding = false; // It gives the size of the window to the whole texture, not only to the picture
 };
 
 struct SpatialHooks
@@ -8161,19 +8163,21 @@ void QmlMainWindow::render()
                 fast_fsrcnnx_8.reset();
             }
             const SpatialHooks spatial_hooks = {
-                { fsr_hook, "FSR" },
-                { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8" },
-                { fsrcnnx_hook_16, "FSRCNNX16" },
+                { fsr_hook, "FSR", true },
+                { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8", !fast_fsrcnnx_8 },
+                { fsrcnnx_hook_16, "FSRCNNX16", true },
                 { mwsr_hook, "MWSR" },
-                { sgsr_hook, "SGSR" },
+                { sgsr_hook, "SGSR", true },
             };
             spatial_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
                                                dst_height, integrated_gpu, spatial_hooks);
         }
     }
-    const struct pl_hook *active_hooks[2] = {};
+    const struct pl_hook *active_hooks[3] = {};
     params.hooks = active_hooks;
     params.num_hooks = 0;
+    if (spatial_hook.hook && spatial_hook.scales_padding)
+        active_hooks[params.num_hooks++] = &luma_crop_hook;
     if (spatial_hook.hook)
         active_hooks[params.num_hooks++] = spatial_hook.hook;
     if (hint_frame) {

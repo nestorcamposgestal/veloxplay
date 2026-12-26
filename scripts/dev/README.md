@@ -81,6 +81,8 @@ $DEV/screens.sh /tmp/partida "1280 720" ctrl_o+wait2 Down+Right Escape
 # CHIAKI_RENDER_TEST_SECONDS=67 la acaba sola. CHIAKI_RENDER_TEST_LOSE=300 cuenta como perdido uno de
 # cada 300 fotogramas y CHIAKI_RENDER_TEST_ARRIVAL_US=3000 dice lo que tardan en llegar, para probar
 # la sugerencia de bitrate (setting.sh bitrate_suggestion true)
+# CHIAKI_RENDER_TEST_D3D11=1 entrega los fotogramas como el decodificador de Direct3D 11: en texturas
+# con relleno (1152 líneas para 1080p). Con "copy", en texturas que libplacebo tiene que copiar
 ```
 
 El log de cada partida queda en
