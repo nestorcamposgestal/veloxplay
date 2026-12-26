@@ -27,7 +27,7 @@ Análisis completo: documento «Análisis de chiaki-ng: latencia, reescalado e i
 
 | | Competitivo | Equilibrado (por defecto) | Calidad |
 | --- | --- | --- | --- |
-| Reescalado | FSR o ninguno | FSR, o MWSR en gráficas integradas | FSRCNNX |
+| Reescalado | FSR o ninguno | FSR, o MWSR en gráficas integradas | VeloxSR (propio) |
 | Nitidez y filtros | Mínimos | Nitidez suave | Todos, deband incluido |
 | Sincronización | Sin vsync (tearing posible) | MAILBOX (o FIFO_LATEST_READY) | FIFO |
 | HDR (en «Automático») | No | Si la pantalla lo tiene encendido | Si la pantalla lo tiene encendido |
@@ -90,6 +90,10 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [x] FSRCNNX8 en menos pasos (`gui/src/fsrcnnx.cpp`): en el log de Néstor se llevaba 29 de los 41 ms de cada fotograma. Son los mismos cálculos en *compute shaders*, con cuatro píxeles a la vez y convoluciones de Winograd: 6 pasos en lugar de 14. La imagen es la misma: en una ventana de 3840x2053, ningún color cambia más de 1,2 niveles de 255 por calcular con 16 bits, y se parece a la original tanto como antes (25,99 dB frente a 26,00). Si la gráfica no puede con ellos o fallan, se usa el shader de mpv de antes.
 - [x] FSR, SGSR y FSRCNNX16 ya no estiran la imagen dos veces cuando el decodificador entrega texturas con relleno (`gui/src/lumacrop.cpp`): FFmpeg alinea el H.265 de Direct3D 11 a 128 líneas y esos shaders daban el tamaño de la ventana a la textura entera, no a la imagen.
 - [x] La capa de la interfaz no se dibuja mientras no hay nada en pantalla: 0,9 ms por fotograma en el log de Néstor, en todos los perfiles.
+- [x] Medido por Néstor con esa versión, Quality con Direct3D 11 a 4K: 22–23 ms por fotograma y unos 28 fps. Mejor que los 28,6 de antes, pero no llega a 60 fps: el reescalador solo se lleva 15 ms.
+- [x] Reescalador propio para Quality, VeloxSR (`gui/src/veloxsr.cpp`): una red pequeña entrenada con vídeo comprimido como el de la consola, que trabaja con bloques de 2×2 píxeles. Según el compilador de AMD pide la cuarta parte de ciclos que FSRCNNX8; los milisegundos de verdad están por medir. En las escenas de juegos de prueba, comprimidas a unos 8,5 Mbps, deja una imagen más nítida (el 87 % del detalle fino del original frente al 72 %), y a cambio se aparta algo más del original punto a punto (29,6 dB frente a 30,4). FSRCNNX sigue en Custom, y es el que se usa si la gráfica no puede con VeloxSR. Cómo se entrena y con qué imágenes: `scripts/upscaler/README.md`.
+- [x] El color ya no pasa por un filtro propio en Quality: se calcula cómo sigue a la luma alrededor de cada punto y se aplica a la luma ampliada, dentro del último paso. Son dos pasadas menos a 4K y los bordes de color caen donde los de la imagen.
+- [x] La capa de la interfaz solo se dibuja donde hay algo. Con las métricas puestas costaba 1 ms por fotograma en el log de Néstor, porque se mezclaba en toda la pantalla.
 - [ ] Criterio, pendiente de medir por Néstor: Quality con Direct3D 11 a 4K baja de 16,7 ms (*Graphics* en el menú) y llega a 60 fps.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
