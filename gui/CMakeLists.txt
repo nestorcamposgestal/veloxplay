@@ -57,10 +57,12 @@ set(SOURCE_FILES
 	include/threadpriority.h
 	include/latencysummary.h
 	include/gpuload.h
+	include/computesteps.h
 	include/fsrcnnx.h
 	include/lumacrop.h
 	src/threadpriority.cpp
 	src/latencysummary.cpp
+	src/computesteps.cpp
 	src/fsrcnnx.cpp
 	src/lumacrop.cpp
 	include/wifistreaming.h
