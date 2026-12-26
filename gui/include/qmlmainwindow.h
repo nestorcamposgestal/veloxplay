@@ -562,6 +562,8 @@ private:
     // Whether the graphics card keeps up. Only the render thread uses gpu_load
     GpuLoad gpu_load;
     QAtomicInteger<int> gpu_load_reset{0};
+    // Something other than a new frame of the video has to be drawn
+    QAtomicInteger<int> redraw_requested{0};
     QAtomicInteger<int> gpu_too_much{0};
     QAtomicInteger<quint32> frames_arrived{0};
     std::unique_ptr<VeloxSr> velox_sr; // Null if the card can't run it

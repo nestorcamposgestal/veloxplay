@@ -21,7 +21,8 @@
  *
  *  gpu     time the graphics card spent on the video frame (scaling, colour, sharpening)
  *
- * plus the upscaler in use, the frames lost before decoding and the frames replaced before they were shown.
+ * plus the upscaler in use, the frames lost before decoding, the frames replaced before they were shown
+ * and the times that the last frame was drawn again without a new one, for the interface.
  *
  * Recording is lock-free (relaxed atomics into fixed arrays), so the video threads never wait
  * on it; the percentiles are computed on the reporter's own thread.
@@ -62,6 +63,9 @@ namespace LatencySummary
 
 	/// Frames decoded but replaced by a newer one before they were rendered.
 	void AddReplaced(int frames);
+
+	/// A frame was drawn again without a new one.
+	void AddRepeated();
 
 	/// Averages since the last call, for the menu and the statistics. 0 if there were no frames.
 	struct Live

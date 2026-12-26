@@ -39,6 +39,7 @@ struct Bank
 	std::atomic<uint32_t> samples[StageCount][kCapacity];
 	std::atomic<int64_t> lost;
 	std::atomic<int64_t> replaced;
+	std::atomic<int64_t> repeated;
 };
 
 // Two banks: the video threads write into the active one while the reporter reads the other.
@@ -69,6 +70,7 @@ void resetBank(Bank &bank)
 		bank.count[stage].store(0, std::memory_order_relaxed);
 	bank.lost.store(0, std::memory_order_relaxed);
 	bank.replaced.store(0, std::memory_order_relaxed);
+	bank.repeated.store(0, std::memory_order_relaxed);
 }
 
 void record(Stage stage, uint64_t us)
@@ -142,7 +144,8 @@ void report(ChiakiLog *log, Bank &bank, double window_s, bool final_window)
 			stage_names[stage], static_cast<double>(sum) / n / 1000.0,
 			stage_names[stage], values[p95_index] / 1000.0);
 	}
-	append(" upscaler=%s lost=%lld replaced=%lld", upscaler.load(std::memory_order_relaxed), static_cast<long long>(lost), static_cast<long long>(replaced));
+	append(" upscaler=%s lost=%lld replaced=%lld repeated=%lld", upscaler.load(std::memory_order_relaxed), static_cast<long long>(lost),
+		static_cast<long long>(replaced), static_cast<long long>(bank.repeated.load(std::memory_order_relaxed)));
 	if(capped)
 		append("%s", " capped=1");
 
@@ -279,6 +282,12 @@ void AddReplaced(int frames)
 	if(frames <= 0 || !recording.load(std::memory_order_relaxed))
 		return;
 	banks[active_bank.load(std::memory_order_acquire)].replaced.fetch_add(frames, std::memory_order_relaxed);
+}
+
+void AddRepeated()
+{
+	if(recording.load(std::memory_order_relaxed))
+		banks[active_bank.load(std::memory_order_acquire)].repeated.fetch_add(1, std::memory_order_relaxed);
 }
 
 void SetDirectPath(bool direct)

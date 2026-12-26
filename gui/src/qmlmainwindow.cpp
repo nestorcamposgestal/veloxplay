@@ -5711,6 +5711,10 @@ void QmlMainWindow::scheduleUpdate(bool force, UpdateRequestReason reason)
         return;
     }
 
+    // These two are for frames of the video
+    if (reason != UpdateRequestReason::PendingFrame && reason != UpdateRequestReason::FinalizePending)
+        redraw_requested.storeRelaxed(1);
+
     const bool ui_priority = render_backend != RenderBackend::OpenGL &&
         (reason == UpdateRequestReason::SceneChanged ||
          reason == UpdateRequestReason::RenderRequested);
@@ -6767,6 +6771,7 @@ void QmlMainWindow::updateSwapchain()
         sync();
     else
         QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::sync, this), Qt::BlockingQueuedConnection);
+    redraw_requested.storeRelaxed(1);
     QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::render, this), Qt::QueuedConnection);
     const qint64 update_swapchain_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (update_swapchain_end_us >= update_swapchain_begin_us && update_swapchain_end_us - update_swapchain_begin_us >= 12000) {
@@ -7406,6 +7411,7 @@ void QmlMainWindow::render()
     const std::remove_cv_t<std::remove_pointer_t<decltype(pl_frame_mix::timestamps)>> direct_timestamps[] = { 0 };
     summary_frame_timing = {};
     LatencySummary::SetDirectPath(bypass_frame_queue);
+    const bool redraw = redraw_requested.fetchAndStoreRelaxed(0) != 0;
     if (bypass_frame_queue) {
         AVFrame *incoming = nullptr;
         bool reset_direct_frame = false;
@@ -7417,6 +7423,16 @@ void QmlMainWindow::render()
             incoming_sample_us = direct_pending_sample_us;
             incoming_ready_us = direct_pending_ready_us;
             reset_direct_frame = direct_frame_reset.fetchAndStoreRelaxed(0) != 0;
+        }
+        if (!incoming && !reset_direct_frame && direct_frame.num_planes > 0) {
+            // With Direct3D 11 a frame that comes during the wait for the display is drawn at once, and
+            // its request arrives here later, with nothing new. Presenting the same picture again would
+            // take the refresh from the next frame, which can be just about to come.
+            if (d3d11 && !redraw && !swapchain_recreated && quick_need_render.loadRelaxed() == 0) {
+                finalize_render();
+                return;
+            }
+            LatencySummary::AddRepeated();
         }
         if (incoming && incoming_ready_us > 0) {
             summary_frame_timing.sample_us = incoming_sample_us;
