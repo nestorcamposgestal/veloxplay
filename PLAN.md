@@ -94,7 +94,13 @@ Hecho en `gui/src/d3d11backend.cpp`. Se elige en Ajustes → Video → *Renderer
 - [x] Reescalador propio para Quality, VeloxSR (`gui/src/veloxsr.cpp`): una red pequeña entrenada con vídeo comprimido como el de la consola, que trabaja con bloques de 2×2 píxeles. Según el compilador de AMD pide la cuarta parte de ciclos que FSRCNNX8; los milisegundos de verdad están por medir. En las escenas de juegos de prueba, comprimidas a unos 8,5 Mbps, deja una imagen más nítida (el 87 % del detalle fino del original frente al 72 %), y a cambio se aparta algo más del original punto a punto (29,6 dB frente a 30,4). FSRCNNX sigue en Custom, y es el que se usa si la gráfica no puede con VeloxSR. Cómo se entrena y con qué imágenes: `scripts/upscaler/README.md`.
 - [x] El color ya no pasa por un filtro propio en Quality: se calcula cómo sigue a la luma alrededor de cada punto y se aplica a la luma ampliada, dentro del último paso. Son dos pasadas menos a 4K y los bordes de color caen donde los de la imagen.
 - [x] La capa de la interfaz solo se dibuja donde hay algo. Con las métricas puestas costaba 1 ms por fotograma en el log de Néstor, porque se mezclaba en toda la pantalla.
-- [ ] Criterio, pendiente de medir por Néstor: Quality con Direct3D 11 a 4K baja de 16,7 ms (*Graphics* en el menú) y llega a 60 fps.
+- [x] Medido por Néstor con VeloxSR, Quality con Direct3D 11 en la ventana maximizada a 4K (media hora): de 11,5 a 15,5 ms por fotograma y 34 fps de media (de 30 a 55). Va fluido y se ve bien, según él, pero no llega. De ahí salen tres cosas:
+  - El último paso del reescalador tardaba 6,6 ms y no los 1,2 calculados: escribía cada píxel en una línea de memoria distinta, y el compilador no cuenta eso.
+  - Bajar de 16,7 ms no basta con Direct3D 11, que solo deja un fotograma en espera: con 12 ms ya se saltaba uno de cada cuatro. Hacen falta unos 11 ms o menos.
+  - Cuando se saltan fotogramas la gráfica trabaja menos, baja su frecuencia y tarda más en los siguientes: los mismos pasos cuestan un 30 % más a 30 fps que a 55.
+- [x] El último paso de VeloxSR junta los píxeles en la memoria del grupo y escribe de 8 en 8 los que son vecinos. La imagen es idéntica bit a bit con Vulkan y con Direct3D 11. Lo que tarda de verdad está por medir.
+- [x] El log dice el modo de energía de Windows (`[power]`) y, con Direct3D 11, si Windows copia la ventana antes de sacarla (`[present] composition=`): las dos cosas cambian lo que tarda la gráfica. El aviso «Too heavy» ya no se apaga mientras se saltan fotogramas.
+- [ ] Criterio, pendiente de medir por Néstor: Quality con Direct3D 11 a 4K baja de unos 11 ms (*Graphics* en el menú) y llega a 60 fps.
 - [ ] Criterio, pendiente de medir por Néstor: la latencia no cambia con la interfaz nueva. Probada con teclado; falta con un mando de verdad.
 
 ### 6. Mac con Metal y MetalFX (aplazada)
