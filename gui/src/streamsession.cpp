@@ -477,6 +477,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	host = connect_info.host;
 	if(connect_info.wifi_streaming_mode && connect_info.settings)
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
+	power_mode_log = std::make_unique<PowerModeLog>(log.GetChiakiLog());
 
 	requested_bitrate = connect_info.video_profile.bitrate;
 	if(connect_info.settings && connect_info.settings->GetBitrateSuggestionEnabled())
@@ -778,6 +779,8 @@ StreamSession::~StreamSession()
 	LatencySummary::Stop();
 	if(wifi_streaming)
 		wifi_streaming->Restore();
+	if(power_mode_log)
+		power_mode_log->Stop();
 
 	// Prepare log for shutdown BEFORE joining session threads
 	// This prevents crashes from log callbacks during shutdown

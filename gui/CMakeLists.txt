@@ -69,6 +69,8 @@ set(SOURCE_FILES
 	src/lumacrop.cpp
 	include/wifistreaming.h
 	src/wifistreaming.cpp
+	include/powermode.h
+	src/powermode.cpp
 	include/bitrateadvice.h
 	src/bitrateadvice.cpp
 	)

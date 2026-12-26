@@ -6217,7 +6217,6 @@ QVariantMap QmlMainWindow::liveStats()
     stats[QStringLiteral("fps")] = live.fps;
     stats[QStringLiteral("latency")] = live.total_ms;
     stats[QStringLiteral("gpu")] = live.gpu_ms;
-    stats[QStringLiteral("frame")] = stream_configured_frame_interval_ms;
     stats[QStringLiteral("gpuTooMuch")] = gpu_too_much.loadRelaxed() != 0;
     stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
     stats[QStringLiteral("bitrate")] = session ? session->GetMeasuredBitrate() : 0.0;

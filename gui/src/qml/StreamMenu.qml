@@ -98,8 +98,8 @@ FocusScope {
     function graphicsNotice() {
         const profile = Chiaki.settings.streamProfile;
         if (stats.gpuTooMuch) {
-            return qsTr("Too heavy for your graphics card: each frame takes it %1 ms of the %2 there are, and some are skipped.")
-                    .arg(stats.gpu.toFixed(1)).arg(stats.frame.toFixed(1)) + " "
+            return qsTr("Too heavy for your graphics card: each frame takes it %1 ms and some are skipped.")
+                    .arg(stats.gpu.toFixed(1)) + " "
                 + (profile === 3 ? qsTr("Choose a lighter picture preset, or the Balanced profile.")
                  : profile === 2 ? qsTr("Choose the Balanced profile.")
                  : profile === 1 ? qsTr("Choose the Competitive profile.")

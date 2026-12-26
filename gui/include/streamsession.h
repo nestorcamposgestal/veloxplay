@@ -32,6 +32,7 @@
 #include "controllermanager.h"
 #include "settings.h"
 #include "wifistreaming.h"
+#include "powermode.h"
 #include "bitrateadvice.h"
 
 #include <QObject>
@@ -259,6 +260,7 @@ class StreamSession : public QObject
 		bool start_mic_unmuted;
 		bool session_started;
 		std::unique_ptr<WifiStreamingMode> wifi_streaming;
+		std::unique_ptr<PowerModeLog> power_mode_log;
 		std::unique_ptr<BitrateAdvice> bitrate_advice;
 		int bitrate_advice_ticks = 0;
 		unsigned int requested_bitrate = 0;

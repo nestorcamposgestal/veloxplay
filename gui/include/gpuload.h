@@ -6,9 +6,9 @@
 #include <cstdint>
 
 /**
- * Tells whether the picture settings are too much for the graphics card: it needs most of the time
- * there is for each frame of the video, and frames are skipped because of that. Only with both, as
- * a slow network skips frames too, and a card that saves power takes longer without skipping any.
+ * Tells whether the picture settings are too much for the graphics card: it needs a good part of the
+ * time there is for each frame of the video, and frames are skipped because of that. Only with both,
+ * as a slow network skips frames too, and a card that saves power takes longer without skipping any.
  *
  * It decides after a few seconds in a row, so that a moment of trouble changes nothing.
  */
@@ -80,7 +80,10 @@ class GpuLoad
 		static constexpr uint64_t WINDOW_US = 1000000;
 		static constexpr unsigned int WINDOWS = 3;
 		static constexpr unsigned int SHOWN_PERCENT = 90;
-		static constexpr unsigned int BUSY_PERCENT = 80;
+		// Not all the time from one frame to the next is for drawing: a frame that isn't ready when the
+		// screen refreshes waits for the next refresh, and an integrated card at 4K skipped a quarter of
+		// them with 12 ms of 16.7
+		static constexpr unsigned int BUSY_PERCENT = 60;
 
 		uint64_t window_start_us = 0;
 		uint32_t window_arrived = 0;
