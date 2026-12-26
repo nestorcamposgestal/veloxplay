@@ -10,8 +10,6 @@
 
 namespace ComputeSteps
 {
-static constexpr int GROUP = 8; // Threads per side
-
 const QString start = QStringLiteral("ivec2 pos = ivec2(gl_GlobalInvocationID.xy) * 2;\n");
 
 Arithmetic::Arithmetic(bool half_floats)
@@ -219,9 +217,10 @@ bool Prepare(pl_gpu gpu, pl_tex *texture, pl_fmt format, int width, int height)
 bool Run(const struct pl_hook_params *params, const Arithmetic &arithmetic, const Step &step, int width, int height,
 	const std::vector<struct pl_shader_desc> &textures, const std::vector<struct pl_shader_var> &variables)
 {
+	const QByteArray header = arithmetic.header + step.header;
 	struct pl_custom_shader custom = {};
 	custom.prelude = arithmetic.prelude.constData();
-	custom.header = arithmetic.header.constData();
+	custom.header = header.constData();
 	custom.description = step.description.constData();
 	custom.body = step.body.constData();
 	custom.input = PL_SHADER_SIG_NONE;
@@ -233,6 +232,7 @@ bool Run(const struct pl_hook_params *params, const Arithmetic &arithmetic, cons
 	custom.compute = true;
 	custom.compute_group_size[0] = GROUP;
 	custom.compute_group_size[1] = GROUP;
+	custom.compute_shmem = step.shared;
 
 	pl_shader shader = pl_dispatch_begin(params->dispatch);
 	if(!pl_shader_custom(shader, &custom))

@@ -18,6 +18,8 @@
  */
 namespace ComputeSteps
 {
+constexpr int GROUP = 8; // Threads per side
+
 /// Four maps of a layer
 struct Layer
 {
@@ -39,6 +41,8 @@ struct Step
 	QByteArray description;
 	QByteArray body;
 	int pixels = 2; // Per side, that each thread draws
+	QByteArray header; // What goes before the body: the memory that the threads of a group share
+	size_t shared = 0; // and its bytes
 };
 
 /// What goes before each step. V4 is a vector of 16 bit numbers where the card has them.

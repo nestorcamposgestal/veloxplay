@@ -106,20 +106,39 @@ QString MapsBody(const std::vector<Layer> &layers, const QStringList &inputs)
 	return code;
 }
 
-// Each block gives 4x4 pixels of the large picture, one line of them per four maps
+// Each block gives 4x4 pixels of the large picture, one line of them per four maps. The threads leave them
+// in memory that their group shares, and then each instruction writes 8x8 pixels that are together. If each
+// thread writes its own, each instruction writes 64 pixels far from each other, and an integrated card needs
+// several times longer for that than for the sums.
+constexpr int BLOCK = 4, OWN = 2 * BLOCK, TILE = GROUP * OWN; // Pixels per side of a block, a thread and a group
+constexpr int LINES = OWN * 2; // Of four pixels, that each thread draws
+// The threads that write or read at the same time have to do it in different banks of that memory: the
+// lines of each thread are in an order of their own
+const char *shared_tile = "struct Four { float at[4]; };\nshared Four tile[%1];\n";
+
 QString DoubledBody(const std::vector<Layer> &layers, const QStringList &inputs)
 {
-	QString code = WinogradInputs(inputs, layers);
-	for(int line = 0; line < 4; line++)
+	QString code = WinogradInputs(inputs, layers)
+		+ QStringLiteral("uint own = gl_LocalInvocationIndex * %1u + gl_LocalInvocationID.x;\n").arg(LINES);
+	for(int line = 0; line < BLOCK; line++)
 	{
 		code += QStringLiteral("{\n") + WinogradLayer(layers[line], inputs.size(), QStringLiteral("sum"));
 		for(int pixel = 0; pixel < 4; pixel++)
-			for(int column = 0; column < 4; column++)
-				code += QStringLiteral("imageStore(out0, (%1) * 4 + ivec2(%2, %3), vec4(sum%4[%2]));\n")
-					.arg(Pixel(pixel)).arg(column).arg(line).arg(pixel);
+			for(int column = 0; column < BLOCK; column++)
+				code += QStringLiteral("tile[own ^ %1u].at[%2] = float(sum%3[%2]);\n")
+					.arg((pixel / 2 * BLOCK + line) * 2 + pixel % 2).arg(column).arg(pixel);
 		code += QStringLiteral("}\n");
 	}
-	return code;
+	code += QStringLiteral(
+		"barrier();\n"
+		"ivec2 at = ivec2(gl_WorkGroupID.xy) * %1 + ivec2(gl_LocalInvocationID.xy);\n"
+		"uint four = gl_LocalInvocationID.y * 2u + gl_LocalInvocationID.x / 4u, column = gl_LocalInvocationID.x % 4u;\n"
+		"for (uint first = 0u; first < %2u; first += %3u, at.y += %4) {\n")
+		.arg(TILE).arg(GROUP * GROUP * LINES).arg(GROUP * LINES).arg(OWN);
+	for(int x = 0; x < GROUP; x++)
+		code += QStringLiteral("imageStore(out0, at + ivec2(%1, 0), vec4(tile[first + %2u + (four ^ %3u)].at[column]));\n")
+			.arg(x * OWN).arg(x * LINES).arg(x);
+	return code + QStringLiteral("}\n");
 }
 
 // The colours with the luma at their place, from around the pixels nearest to it
@@ -232,7 +251,8 @@ std::unique_ptr<VeloxSr> VeloxSr::Create(pl_gpu gpu, const QString &network, boo
 	sr->steps.push_back({ "VeloxSR 1", MapsBody(layers[0], { luma_blocks }).toUtf8() });
 	for(int i = 1; i < last; i++)
 		sr->steps.push_back({ "VeloxSR " + QByteArray::number(i + 1), MapsBody(layers[i], before).toUtf8() });
-	sr->steps.push_back({ "VeloxSR " + QByteArray::number(last + 1), DoubledBody(layers[last], before + QStringList { luma_blocks }).toUtf8() });
+	sr->steps.push_back({ "VeloxSR " + QByteArray::number(last + 1), DoubledBody(layers[last], before + QStringList { luma_blocks }).toUtf8(), 2,
+		QString::fromLatin1(shared_tile).arg(TILE * TILE / 4).toUtf8(), TILE * TILE * sizeof(float) });
 	sr->gathered_step = { "VeloxSR colours 1", gathered_body, 1 };
 	sr->followed_step = { "VeloxSR colours 2", FollowedBody().toUtf8() };
 	for(std::vector<pl_tex> &set : sr->maps)
