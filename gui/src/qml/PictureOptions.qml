@@ -94,7 +94,7 @@ QtObject {
     readonly property var renderer: [
         { title: qsTr("Scaling") },
         { name: qsTr("Upscaler"), key: "placeboUpscaler", initial: 8,
-          names: [qsTr("Custom"), qsTr("Nearest"), qsTr("Bilinear"), qsTr("Oversample"), qsTr("Bicubic"), qsTr("Gaussian"), qsTr("Catmull Rom"), qsTr("Lanczos"), qsTr("EwaLanczos"), qsTr("EwaLanczosSharp"), qsTr("EwaLanczosSharpest"), qsTr("FSR"), qsTr("FSRCNNX x2 8-0-4-1"), qsTr("FSRCNNX x2 16-0-4-1"), qsTr("MWSR"), qsTr("SGSR 1"), qsTr("Automatic")] },
+          names: [qsTr("Custom"), qsTr("Nearest"), qsTr("Bilinear"), qsTr("Oversample"), qsTr("Bicubic"), qsTr("Gaussian"), qsTr("Catmull Rom"), qsTr("Lanczos"), qsTr("EwaLanczos"), qsTr("EwaLanczosSharp"), qsTr("EwaLanczosSharpest"), qsTr("FSR"), qsTr("FSRCNNX x2 8-0-4-1"), qsTr("FSRCNNX x2 16-0-4-1"), qsTr("MWSR"), qsTr("SGSR 1"), qsTr("Automatic"), qsTr("VeloxSR")] },
         { name: qsTr("Plane upscaler"), key: "placeboPlaneUpscaler", initial: 0,
           names: [qsTr("Chosen Upscaler"), qsTr("Nearest"), qsTr("Bilinear"), qsTr("Oversample"), qsTr("Bicubic"), qsTr("Gaussian"), qsTr("Catmull Rom"), qsTr("Lanczos"), qsTr("EwaLanczos"), qsTr("EwaLanczosSharp"), qsTr("EwaLanczosSharpest")] },
         { name: qsTr("Downscaler"), key: "placeboDownscaler", initial: 2,

@@ -2395,6 +2395,7 @@ static bool uses_custom_upscale_hook(PlaceboUpscaler upscaler)
     case PlaceboUpscaler::MWSR:
     case PlaceboUpscaler::SGSR:
     case PlaceboUpscaler::Automatic:
+    case PlaceboUpscaler::VeloxSR:
         return true;
     default:
         return false;
@@ -2411,6 +2412,7 @@ struct SpatialHook
 struct SpatialHooks
 {
     SpatialHook fsr;
+    SpatialHook veloxsr;
     SpatialHook fsrcnnx8;
     SpatialHook fsrcnnx16;
     SpatialHook mwsr;
@@ -2436,6 +2438,8 @@ static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
     switch (preset) {
     case QmlMainWindow::VideoPreset::Balanced:
         return automatic;
+    case QmlMainWindow::VideoPreset::Quality:
+        return large_upscale ? hooks.veloxsr : hooks.fsr;
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
         return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
@@ -2444,6 +2448,8 @@ static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
         switch (upscaler) {
         case PlaceboUpscaler::FSR:
             return hooks.fsr;
+        case PlaceboUpscaler::VeloxSR:
+            return large_upscale ? hooks.veloxsr : hooks.fsr;
         case PlaceboUpscaler::FSRCNNX8:
             return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
         case PlaceboUpscaler::FSRCNNX16:
@@ -2685,6 +2691,7 @@ QmlMainWindow::~QmlMainWindow()
     pl_mpv_user_shader_destroy(&sgsr_hook);
     pl_mpv_user_shader_destroy(&rcas_luma_hook);
     pl_mpv_user_shader_destroy(&rcas_rgb_hook);
+    velox_sr.reset();
     fast_fsrcnnx_8.reset();
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
@@ -3065,6 +3072,7 @@ const struct pl_filter_config *QmlMainWindow::effectiveFrameMixerConfig(const st
     case VideoPreset::Default:
     case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
         return frame_mixer_config(settings);
@@ -3091,6 +3099,7 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     case VideoPreset::Default:
     case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
         return frame_mixer_config(settings) != nullptr;
@@ -5563,7 +5572,7 @@ renderer_backend_ready:
     connect(this, &QWindow::screenChanged, this, &QmlMainWindow::updateDisplayHdr);
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
-    loadFastFsrcnnx();
+    loadComputeUpscalers();
 
     setVideoPreset(streamProfileVideoPreset());
     setZoomFactor(settings->GetZoomFactor());
@@ -5587,14 +5596,17 @@ bool QmlMainWindow::hasHalfFloats() const
     return false;
 }
 
-void QmlMainWindow::loadFastFsrcnnx()
+void QmlMainWindow::loadComputeUpscalers()
 {
-    QFile file(QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return;
+    const auto read = [](const char *name) {
+        QFile file(QStringLiteral(":/shaders/") + QLatin1String(name));
+        return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll()) : QString();
+    };
     const bool half_floats = hasHalfFloats();
-    fast_fsrcnnx_8 = Fsrcnnx::Create(placeboGpu(), QString::fromUtf8(file.readAll()), half_floats);
-    qCInfo(chiakiGui).nospace() << "[upscaler] FSRCNNX8 compute_shaders=" << (fast_fsrcnnx_8 ? 1 : 0)
+    velox_sr = VeloxSr::Create(placeboGpu(), read("VeloxSR.txt"), half_floats);
+    fast_fsrcnnx_8 = Fsrcnnx::Create(placeboGpu(), read("FSRCNNX_x2_8-0-4-1.glsl"), half_floats);
+    qCInfo(chiakiGui).nospace() << "[upscaler] VeloxSR=" << (velox_sr ? 1 : 0)
+        << " FSRCNNX8 compute_shaders=" << (fast_fsrcnnx_8 ? 1 : 0)
         << " half_floats=" << (half_floats ? 1 : 0);
 }
 
@@ -6141,8 +6153,8 @@ QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
         // pl_render_default_params, plus the automatic upscaler: FSR, or MWSR on integrated graphics
         return VideoPreset::Balanced;
     case StreamProfile::Quality:
-        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
-        return VideoPreset::HighQualitySpatial;
+        // pl_render_high_quality_params (deband included), plus VeloxSR when upscaling
+        return VideoPreset::Quality;
     case StreamProfile::Custom:
         break;
     }
@@ -7276,6 +7288,7 @@ void QmlMainWindow::render()
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
         break;
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
         render_params = &pl_render_high_quality_params;
         if (render_params->deinterlace_params)
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
@@ -8194,13 +8207,19 @@ void QmlMainWindow::render()
         const float dst_height = fabsf(pl_rect_h(target_frame.crop));
         if (src_width > 0.0f && src_height > 0.0f) {
             const float upscale_factor = qMin(dst_width / src_width, dst_height / src_height);
+            if (velox_sr && velox_sr->Failed()) {
+                qCWarning(chiakiGui) << "[upscaler] VeloxSR failed, using FSRCNNX8";
+                velox_sr.reset();
+            }
             if (fast_fsrcnnx_8 && fast_fsrcnnx_8->Failed()) {
                 qCWarning(chiakiGui) << "[upscaler] FSRCNNX8 failed as compute shaders, using the mpv shader";
                 fast_fsrcnnx_8.reset();
             }
+            const SpatialHook fsrcnnx8 = { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8", !fast_fsrcnnx_8 };
             const SpatialHooks spatial_hooks = {
                 { fsr_hook, "FSR", true },
-                { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8", !fast_fsrcnnx_8 },
+                velox_sr ? SpatialHook { velox_sr->Hook(), "VeloxSR" } : fsrcnnx8,
+                fsrcnnx8,
                 { fsrcnnx_hook_16, "FSRCNNX16", true },
                 { mwsr_hook, "MWSR" },
                 { sgsr_hook, "SGSR", true },
@@ -8222,6 +8241,8 @@ void QmlMainWindow::render()
         if (spatial_hook.hook && spatial_hook.hook == fsr_hook) {
             // It has the same sharpening pass built in
             set_hook_parameter(fsr_hook, "fsr_strength", sharpness_percent < 0 ? 0.8706f : sharpness_percent / 100.0f);
+        } else if (velox_sr && spatial_hook.hook == velox_sr->Hook()) {
+            velox_sr->SetSharpness(qMax(0, sharpness_percent) / 100.0f);
         } else if (sharpness_percent > 0) {
             const struct pl_hook *rcas_hook = spatial_hook.hook && spatial_hook.hook == mwsr_hook ? rcas_rgb_hook : rcas_luma_hook;
             if (rcas_hook) {
@@ -8246,7 +8267,7 @@ void QmlMainWindow::render()
                 << " source_height=" << fabsf(pl_rect_h(hint_frame->crop))
                 << " output_height=" << fabsf(pl_rect_h(target_frame.crop))
                 << " integrated_gpu=" << (integrated_gpu ? 1 : 0)
-                << " compute_shaders=" << (fast_fsrcnnx_8 && spatial_hook.hook == fast_fsrcnnx_8->Hook() ? 1 : 0)
+                << " compute_shaders=" << ((velox_sr && spatial_hook.hook == velox_sr->Hook()) || (fast_fsrcnnx_8 && spatial_hook.hook == fast_fsrcnnx_8->Hook()) ? 1 : 0)
                 << " half_floats=" << (hasHalfFloats() ? 1 : 0)
                 << " sharpness=" << sharpness_percent;
         }

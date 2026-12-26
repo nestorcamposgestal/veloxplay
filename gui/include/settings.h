@@ -122,7 +122,8 @@ enum class PlaceboUpscaler {
 	FSRCNNX16,
 	MWSR,
 	SGSR,
-	Automatic // By graphics card and window size
+	Automatic, // By graphics card and window size
+	VeloxSR
 };
 
 enum class PlaceboDownscaler {

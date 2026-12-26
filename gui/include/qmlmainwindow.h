@@ -3,6 +3,7 @@
 #include "streamsession.h"
 #include "settings.h"
 #include "fsrcnnx.h"
+#include "veloxsr.h"
 #include "gpuload.h"
 #include "latencysummary.h"
 
@@ -108,7 +109,9 @@ public:
         Custom,
         // Only set by the Balanced stream profile: default render params plus the automatic upscaler.
         // Never stored as the render preset setting.
-        Balanced
+        Balanced,
+        // Only set by the Quality stream profile: high quality render params plus VeloxSR
+        Quality
     };
     Q_ENUM(VideoPreset);
 
@@ -271,7 +274,7 @@ private:
     void resizeSwapchain();
     void updateSwapchain();
     void drainRenderThread();
-    void loadFastFsrcnnx();
+    void loadComputeUpscalers();
     bool hasHalfFloats() const;
     void sync();
     void beginFrame();
@@ -559,6 +562,7 @@ private:
     QAtomicInteger<int> gpu_load_reset{0};
     QAtomicInteger<int> gpu_too_much{0};
     QAtomicInteger<quint32> frames_arrived{0};
+    std::unique_ptr<VeloxSr> velox_sr; // Null if the card can't run it
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     // The same upscaler, much faster. The one above is for the cards that can't run it.
     std::unique_ptr<Fsrcnnx> fast_fsrcnnx_8;

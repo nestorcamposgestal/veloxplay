@@ -1388,6 +1388,7 @@ static const QMap<PlaceboUpscaler, QString> placebo_upscaler_values = {
 	{ PlaceboUpscaler::MWSR, "mwsr" },
 	{ PlaceboUpscaler::SGSR, "sgsr" },
 	{ PlaceboUpscaler::Automatic, "automatic" },
+	{ PlaceboUpscaler::VeloxSR, "veloxsr" },
 };
 
 static const PlaceboUpscaler placebo_upscaler_default = PlaceboUpscaler::EwaLanczosSharp;

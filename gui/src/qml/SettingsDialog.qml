@@ -743,7 +743,7 @@ DialogView {
 
                     C.ComboBox {
                         Layout.preferredWidth: 520
-                        model: [qsTr("Competitive (no vsync, minimal filters, no HDR)"), qsTr("Balanced (vsync, light upscaler)"), qsTr("Quality (vsync, best upscaler, deband)"), qsTr("Custom (the settings below)")]
+                        model: [qsTr("Competitive (no vsync, minimal filters, no HDR)"), qsTr("Balanced (vsync, light upscaler)"), qsTr("Quality (vsync, VeloxSR upscaler, deband)"), qsTr("Custom (the settings below)")]
                         currentIndex: Chiaki.settings.streamProfile
                         onActivated: (index) => {
                             let vsyncFor = (profile) => profile === 0 ? false : (profile === 3 ? Chiaki.settings.vSyncEnabled : true);
