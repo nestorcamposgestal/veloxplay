@@ -36,6 +36,7 @@ typedef enum {
 } ChiakiThreadName;
 
 typedef void (*ChiakiThreadAffinityFunc)(ChiakiThreadName name, void *user);
+typedef void (*ChiakiThreadExitFunc)(void *user);
 
 typedef struct chiaki_thread_t
 {
@@ -46,6 +47,8 @@ typedef struct chiaki_thread_t
 	void *ret;
 #else
 	pthread_t thread;
+	ChiakiThreadFunc func;
+	void *arg;
 #endif
 } ChiakiThread;
 
@@ -55,6 +58,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_timedjoin(ChiakiThread *thread, void
 CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_set_name(ChiakiThread *thread, const char *name);
 CHIAKI_EXPORT void chiaki_thread_set_affinity(ChiakiThreadName name);
 CHIAKI_EXPORT void chiaki_thread_set_affinity_cb(ChiakiThreadAffinityFunc func, void *user);
+/**
+ * Set a function that every thread started with chiaki_thread_create calls on itself
+ * right after its thread function returns, so that whatever the affinity callback
+ * changed for the thread can be undone before it ends.
+ */
+CHIAKI_EXPORT void chiaki_thread_set_exit_cb(ChiakiThreadExitFunc func, void *user);
 
 
 typedef struct chiaki_mutex_t

@@ -218,13 +218,85 @@ Window {
                 checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch
                 onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Stretch
                 KeyNavigation.left: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? zoomFactor : zoomButton
-                KeyNavigation.right: defaultButton
+                KeyNavigation.right: competitiveProfileButton
                 Keys.onReturnPressed: toggled()
                 Keys.onEscapePressed: streamMenuWindow.closeRequested()
             }
 
             ToolButton {
+                id: competitiveProfileButton
+                text: qsTr("Competitive")
+                padding: 10
+                checkable: true
+                checked: Chiaki.settings.streamProfile === 0
+                onClicked: {
+                    Chiaki.settings.streamProfile = 0
+                    checked = Qt.binding(function() { return Chiaki.settings.streamProfile === 0 })
+                }
+                KeyNavigation.left: stretchButton
+                KeyNavigation.right: balancedProfileButton
+                Keys.onReturnPressed: clicked()
+                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+            }
+
+            ToolButton {
+                id: balancedProfileButton
+                text: qsTr("Balanced")
+                padding: 10
+                checkable: true
+                checked: Chiaki.settings.streamProfile === 1
+                onClicked: {
+                    Chiaki.settings.streamProfile = 1
+                    checked = Qt.binding(function() { return Chiaki.settings.streamProfile === 1 })
+                }
+                KeyNavigation.left: competitiveProfileButton
+                KeyNavigation.right: qualityProfileButton
+                Keys.onReturnPressed: clicked()
+                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+            }
+
+            ToolButton {
+                id: qualityProfileButton
+                text: qsTr("Quality")
+                padding: 10
+                checkable: true
+                checked: Chiaki.settings.streamProfile === 2
+                onClicked: {
+                    Chiaki.settings.streamProfile = 2
+                    checked = Qt.binding(function() { return Chiaki.settings.streamProfile === 2 })
+                }
+                KeyNavigation.left: balancedProfileButton
+                KeyNavigation.right: customProfileButton
+                Keys.onReturnPressed: clicked()
+                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+            }
+
+            ToolButton {
+                id: customProfileButton
+                text: qsTr("Custom")
+                padding: 10
+                checkable: true
+                checked: Chiaki.settings.streamProfile === 3
+                onClicked: {
+                    Chiaki.settings.streamProfile = 3
+                    checked = Qt.binding(function() { return Chiaki.settings.streamProfile === 3 })
+                }
+                Layout.rightMargin: Chiaki.settings.streamProfile === 3 ? 0 : 40
+                KeyNavigation.left: qualityProfileButton
+                KeyNavigation.right: Chiaki.settings.streamProfile === 3 ? defaultButton : displaySettingsButton
+                Keys.onReturnPressed: clicked()
+                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+            }
+
+            ToolSeparator {
+                visible: Chiaki.settings.streamProfile === 3
+                Layout.leftMargin: -10
+                Layout.rightMargin: -10
+            }
+
+            ToolButton {
                 id: defaultButton
+                visible: Chiaki.settings.streamProfile === 3
                 text: qsTr("Default")
                 padding: 10
                 checkable: true
@@ -233,19 +305,21 @@ Window {
                     Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.Default
                     Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.Default
                 }
-                KeyNavigation.left: stretchButton
+                KeyNavigation.left: customProfileButton
                 KeyNavigation.right: highQualityButton
                 Keys.onReturnPressed: toggled()
                 Keys.onEscapePressed: streamMenuWindow.closeRequested()
             }
 
             ToolSeparator {
+                visible: Chiaki.settings.streamProfile === 3
                 Layout.leftMargin: -10
                 Layout.rightMargin: -10
             }
 
             ToolButton {
                 id: highQualityButton
+                visible: Chiaki.settings.streamProfile === 3
                 text: qsTr("High Quality")
                 padding: 10
                 checkable: true
@@ -262,6 +336,7 @@ Window {
 
             ToolButton {
                 id: highQualitySpatialButton
+                visible: Chiaki.settings.streamProfile === 3
                 text: qsTr("HQ + Spatial")
                 padding: 10
                 checkable: true
@@ -278,6 +353,7 @@ Window {
 
             ToolButton {
                 id: highQualityAdvancedSpatialButton
+                visible: Chiaki.settings.streamProfile === 3
                 text: qsTr("HQ + Adv Spatial")
                 padding: 10
                 checkable: true
@@ -293,13 +369,15 @@ Window {
             }
 
             ToolSeparator {
+                visible: Chiaki.settings.streamProfile === 3
                 Layout.leftMargin: -10
                 Layout.rightMargin: -10
             }
 
             ToolButton {
                 id: customButton
-                text: qsTr("Custom")
+                visible: Chiaki.settings.streamProfile === 3
+                text: qsTr("Custom Preset")
                 Layout.rightMargin: 40
                 padding: 10
                 checkable: true
@@ -321,7 +399,7 @@ Window {
                 checkable: false
                 icon.source: "qrc:/icons/settings-20px.svg"
                 onClicked: streamMenuWindow.displaySettingsRequested()
-                KeyNavigation.left: customButton
+                KeyNavigation.left: Chiaki.settings.streamProfile === 3 ? customButton : customProfileButton
                 KeyNavigation.right: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom ? placeboSettingsButton : displaySettingsButton
                 Keys.onReturnPressed: clicked()
                 Keys.onEscapePressed: streamMenuWindow.closeRequested()

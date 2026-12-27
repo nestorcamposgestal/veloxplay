@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "latencysummary.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -98,7 +99,10 @@ public:
         HighQuality,
         HighQualitySpatial,
         HighQualityAdvancedSpatial,
-        Custom
+        Custom,
+        // Only set by the Balanced stream profile: default render params plus FSR when upscaling.
+        // Never stored as the render preset setting.
+        Balanced
     };
     Q_ENUM(VideoPreset);
 
@@ -163,6 +167,10 @@ public slots:
 
     void updatePlacebo();
     void updateVSync();
+    // Apply the stream profile setting: render preset now, vsync with a new swapchain
+    void applyStreamProfile();
+    // Repeat the last swapchain settings, for the session log (it starts after the first swapchain)
+    void logPresentState();
     void updateVulkanDeferredSwap();
     void show();
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
@@ -208,6 +216,7 @@ private:
     void completeStartupVideoVisibility(quint64 generation);
     bool throttleFramePresentation(double interval_s);
     void handleDeferredPresentWake(qint64 timer_fire_us);
+    VideoPreset streamProfileVideoPreset() const;
     bool enqueueDeferredSwap(qint64 submit_begin_us,
                              int queue_depth_at_submit,
                              int depth_limit,
@@ -222,7 +231,8 @@ private:
                                  bool pending_frame_waiting,
                                  bool pending_overflow_waiting,
                                  qint64 present_interval_us,
-                                 qint64 present_submit_interval_us);
+                                 qint64 present_submit_interval_us,
+                                 const LatencySummary::FrameTiming &summary_timing);
     void drainDeferredSwaps();
     void setStreamMaxFPS(unsigned int max_fps);
     void createSwapchain();
@@ -292,6 +302,13 @@ private:
     bool bypass_frame_queue = true;
     QMutex direct_frame_mutex;
     AVFrame *direct_pending_frame = nullptr;
+    // When direct_pending_frame's packet reached the decoder and when it was ready (guarded by direct_frame_mutex)
+    uint64_t direct_pending_sample_us = 0;
+    uint64_t direct_pending_ready_us = 0;
+    // Frame picked up by the render in progress, for [latency-summary] (render thread only)
+    LatencySummary::FrameTiming summary_frame_timing;
+    QMutex present_state_mutex;
+    QString last_present_state;
     struct pl_frame direct_frame = {};
     QAtomicInteger<int> direct_frame_reset = 0;
     uint64_t ts_start = 0;
@@ -477,6 +494,9 @@ private:
         PFN_vkCreateWin32SurfaceKHR vkCreateWin32SurfaceKHR;
 #endif
         PFN_vkDestroySurfaceKHR vkDestroySurfaceKHR;
+        // Optional: without it the vsync path keeps FIFO
+        PFN_vkGetPhysicalDeviceSurfacePresentModesKHR vkGetPhysicalDeviceSurfacePresentModesKHR;
+        PFN_vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceFormatsKHR;
         PFN_vkWaitSemaphores vkWaitSemaphores;
         PFN_vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceQueueFamilyProperties;
         PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2;

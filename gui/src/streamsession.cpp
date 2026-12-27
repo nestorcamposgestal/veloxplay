@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <streamsession.h>
+#include <threadpriority.h>
+#include <latencysummary.h>
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -290,6 +292,13 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	// remote connection
 	else
 		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileRemotePS5(): settings->GetVideoProfileRemotePS4();
+	stream_profile = settings->GetStreamProfile();
+	profile_requested_codec = video_profile.codec;
+	display_hdr_support = Settings::GetDisplayHdrSupport();
+	if(chiaki_target_is_ps5(target))
+		video_profile.codec = settings->ApplyStreamProfileToCodec(video_profile.codec);
+	effective_vsync = settings->GetEffectiveVSyncEnabled();
+	effective_mailbox_allowed = settings->GetEffectiveMailboxAllowed();
 	this->target = target;
 	this->nickname = std::move(nickname);
 	this->host = std::move(host);
@@ -324,6 +333,7 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	this->noise_suppress_level = settings->GetNoiseSuppressLevel();
 	this->echo_suppress_level = settings->GetEchoSuppressLevel();
 #endif
+	this->wifi_streaming_mode = settings->GetWifiStreamingMode();
 	this->psn_token = settings->GetPsnAuthToken();
 	this->psn_account_id = settings->GetPsnAccountId();
 	this->duid = std::move(duid);
@@ -464,6 +474,16 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	mouse_touch_enabled = connect_info.mouse_touch_enabled;
 	keyboard_controller_enabled = connect_info.keyboard_controller_enabled;
 	host = connect_info.host;
+	if(connect_info.wifi_streaming_mode && connect_info.settings)
+		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
+
+	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
+		Settings::StreamProfileName(connect_info.stream_profile).toUtf8().constData(),
+		chiaki_codec_name(connect_info.video_profile.codec),
+		chiaki_codec_name(connect_info.profile_requested_codec),
+		connect_info.display_hdr_support < 0 ? "unknown" : (connect_info.display_hdr_support ? "1" : "0"),
+		connect_info.effective_vsync ? 1 : 0,
+		connect_info.effective_mailbox_allowed ? 1 : 0);
 	QByteArray host_str = connect_info.host.toUtf8();
 
 	ChiakiConnectInfo chiaki_connect_info = {};
@@ -732,6 +752,11 @@ StreamSession::~StreamSession()
 	StopSdeckHaptics();
 #endif
 
+	// Before the log closes, so that the result reaches the session log
+	LatencySummary::Stop();
+	if(wifi_streaming)
+		wifi_streaming->Restore();
+
 	// Prepare log for shutdown BEFORE joining session threads
 	// This prevents crashes from log callbacks during shutdown
 	log.PrepareShutdown();
@@ -822,6 +847,10 @@ void StreamSession::Start()
 {
 	if(!connect_timer.isValid())
 		connect_timer.start();
+	ThreadPriority::LogSummary();
+	if(wifi_streaming)
+		wifi_streaming->Apply(host);
+	LatencySummary::Start(GetChiakiLog());
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{

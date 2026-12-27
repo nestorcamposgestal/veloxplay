@@ -4,6 +4,7 @@
 #include "chiaki/log.h"
 #include "chiaki/time.h"
 #include "streamsession.h"
+#include "threadpriority.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -53,6 +54,7 @@ extern "C" {
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QtGlobal>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -61,6 +63,7 @@ extern "C" {
 #include <limits>
 #include <utility>
 #include <atomic>
+#include <vector>
 #if defined(Q_OS_MACOS)
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -492,6 +495,7 @@ struct DeferredSwapTask
     bool pending_overflow_waiting = false;
     qint64 present_interval_us = 0;
     qint64 present_submit_interval_us = 0;
+    LatencySummary::FrameTiming summary_timing;
 };
 
 class DeferredSwapThread final : public QThread
@@ -563,7 +567,8 @@ protected:
                                                task.pending_frame_waiting,
                                                task.pending_overflow_waiting,
                                                task.present_interval_us,
-                                               task.present_submit_interval_us);
+                                               task.present_submit_interval_us,
+                                               task.summary_timing);
             }
 
             {
@@ -2460,6 +2465,8 @@ static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset pres
         return nullptr;
 
     switch (preset) {
+    case QmlMainWindow::VideoPreset::Balanced:
+        return fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
         return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
@@ -2969,6 +2976,7 @@ const struct pl_filter_config *QmlMainWindow::effectiveFrameMixerConfig(const st
         return frame_mixer_config(settings);
     }
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
@@ -2994,6 +3002,7 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
         return frame_mixer_config(settings) != nullptr;
     }
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
@@ -3026,8 +3035,11 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
             if (direct_pending_frame) {
                 av_frame_free(&direct_pending_frame);
                 dropped_frames_current.fetchAndAddRelaxed(1);
+                LatencySummary::AddReplaced(1);
             }
             direct_pending_frame = frame.frame;
+            direct_pending_sample_us = frame.sample_time_us;
+            direct_pending_ready_us = decoder_delivery_us > 0 ? static_cast<uint64_t>(decoder_delivery_us) : 0;
         }
         if (!startup_warmup_frame_active)
             startup_first_real_frame_queued_pending_visibility.storeRelease(1);
@@ -4848,8 +4860,14 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         format.setAlphaBufferSize(8);
         format.setDepthBufferSize(24);
         format.setStencilBufferSize(8);
-        format.setSwapInterval(settings->GetVSyncEnabled() ? 1 : 0);
-        present_vsync_enabled = settings->GetVSyncEnabled();
+        format.setSwapInterval(settings->GetEffectiveVSyncEnabled() ? 1 : 0);
+        present_vsync_enabled = settings->GetEffectiveVSyncEnabled();
+        {
+            QMutexLocker locker(&present_state_mutex);
+            last_present_state = QStringLiteral("backend=opengl profile=%1 swap_interval=%2")
+                .arg(Settings::StreamProfileName(settings->GetStreamProfile()))
+                .arg(present_vsync_enabled ? 1 : 0);
+        }
 #if defined(Q_OS_MACOS)
         // macOS only exposes modern OpenGL as a core profile.
         if (format.majorVersion() < 4) {
@@ -5016,6 +5034,10 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         GET_PROC(vkGetPhysicalDeviceQueueFamilyProperties)
         GET_PROC(vkGetPhysicalDeviceProperties2)
 #undef GET_PROC
+        vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(
+            placebo_vk_inst->get_proc_addr(placebo_vk_inst->instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
+        vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(
+            placebo_vk_inst->get_proc_addr(placebo_vk_inst->instance, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
 
         const char *opt_dev_extensions[] = {
             VK_KHR_VIDEO_QUEUE_EXTENSION_NAME,
@@ -5148,6 +5170,7 @@ renderer_backend_ready:
 
     vulkan_deferred_swap_enabled = settings->GetVulkanDeferredSwap();
     deferred_swap_thread = new DeferredSwapThread(this);
+    ThreadPriority::AttachToQThread(deferred_swap_thread, "present");
     deferred_swap_thread->start(QThread::HighPriority);
 
     qml_engine = new QQmlEngine(this);
@@ -5285,6 +5308,7 @@ renderer_backend_ready:
     } else {
         render_thread = new QThread;
         render_thread->setObjectName("render");
+        ThreadPriority::AttachToQThread(render_thread, "render");
         render_thread->start();
         owns_render_thread = true;
 
@@ -5330,27 +5354,7 @@ renderer_backend_ready:
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
 
-    switch (settings->GetPlaceboPreset()) {
-    case PlaceboPreset::Fast:
-        setVideoPreset(VideoPreset::Fast);
-        break;
-    case PlaceboPreset::Default:
-        setVideoPreset(VideoPreset::Default);
-        break;
-    case PlaceboPreset::HighQualitySpatial:
-        setVideoPreset(VideoPreset::HighQualitySpatial);
-        break;
-    case PlaceboPreset::HighQualityAdvancedSpatial:
-        setVideoPreset(VideoPreset::HighQualityAdvancedSpatial);
-        break;
-    case PlaceboPreset::Custom:
-        setVideoPreset(VideoPreset::Custom);
-        break;
-    case PlaceboPreset::HighQuality:
-    default:
-        setVideoPreset(VideoPreset::HighQuality);
-        break;
-    }
+    setVideoPreset(streamProfileVideoPreset());
     setZoomFactor(settings->GetZoomFactor());
 }
 
@@ -5709,10 +5713,13 @@ bool QmlMainWindow::enqueueDeferredSwap(qint64 submit_begin_us,
     task.pending_overflow_waiting = pending_overflow_waiting;
     task.present_interval_us = present_interval_us;
     task.present_submit_interval_us = present_submit_interval_us;
+    task.summary_timing = summary_frame_timing;
     deferred_present_in_flight.storeRelease(1);
     const bool enqueued = deferred_swap_thread->enqueue(task);
     if (!enqueued)
         deferred_present_in_flight.storeRelease(0);
+    else
+        summary_frame_timing.valid = false;
     return enqueued;
 }
 
@@ -5722,7 +5729,8 @@ void QmlMainWindow::processDeferredSwapTask(qint64 submit_begin_us,
                                             bool pending_frame_waiting,
                                             bool pending_overflow_waiting,
                                             qint64 present_interval_us,
-                                            qint64 present_submit_interval_us)
+                                            qint64 present_submit_interval_us,
+                                            const LatencySummary::FrameTiming &summary_timing)
 {
     auto snapshot_render_schedule_state = [this]() {
         QMutexLocker locker(&render_schedule_mutex);
@@ -5799,6 +5807,7 @@ void QmlMainWindow::processDeferredSwapTask(qint64 submit_begin_us,
             pl_swapchain_swap_buffers(placebo_swapchain);
 
             const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            LatencySummary::RecordPresented(summary_timing, static_cast<uint64_t>(swap_us));
             logSwapInterval(swap_us);
             this->last_swap_return_us.storeRelease(swap_us);
             this->last_present_complete_us.storeRelease(swap_us);
@@ -5871,6 +5880,62 @@ void QmlMainWindow::updatePlacebo()
 {
     renderparams_changed = true;
     schedule_frame_mixer_active.storeRelaxed(configuredFrameMixerEnabledForScheduling() ? 1 : 0);
+}
+
+QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
+{
+    switch (settings->GetStreamProfile()) {
+    case StreamProfile::Competitive:
+        // pl_render_fast_params: no scalers, dithering or deband; no spatial upscaler
+        return VideoPreset::Fast;
+    case StreamProfile::Balanced:
+        // pl_render_default_params, plus FSR (with its mild RCAS sharpening) when upscaling
+        return VideoPreset::Balanced;
+    case StreamProfile::Quality:
+        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
+        return VideoPreset::HighQualitySpatial;
+    case StreamProfile::Custom:
+        break;
+    }
+    switch (settings->GetPlaceboPreset()) {
+    case PlaceboPreset::Fast:
+        return VideoPreset::Fast;
+    case PlaceboPreset::Default:
+        return VideoPreset::Default;
+    case PlaceboPreset::HighQualitySpatial:
+        return VideoPreset::HighQualitySpatial;
+    case PlaceboPreset::HighQualityAdvancedSpatial:
+        return VideoPreset::HighQualityAdvancedSpatial;
+    case PlaceboPreset::Custom:
+        return VideoPreset::Custom;
+    case PlaceboPreset::HighQuality:
+        break;
+    }
+    return VideoPreset::HighQuality;
+}
+
+void QmlMainWindow::logPresentState()
+{
+    QString state;
+    {
+        QMutexLocker locker(&present_state_mutex);
+        state = last_present_state;
+    }
+    qCInfo(chiakiGui).noquote() << "[present] current" << (state.isEmpty() ? QStringLiteral("unknown") : state);
+}
+
+void QmlMainWindow::applyStreamProfile()
+{
+    const VideoPreset preset = streamProfileVideoPreset();
+    qCInfo(chiakiGui).nospace()
+        << "[profile] applied profile=" << Settings::StreamProfileName(settings->GetStreamProfile())
+        << " render_preset=" << static_cast<int>(preset)
+        << " vsync=" << (settings->GetEffectiveVSyncEnabled() ? 1 : 0)
+        << " mailbox_allowed=" << (settings->GetEffectiveMailboxAllowed() ? 1 : 0)
+        << " (HDR changes apply from the next session)";
+    setVideoPreset(preset);
+    renderparams_changed = true;
+    updateVSync();
 }
 
 void QmlMainWindow::updateVSync()
@@ -6021,33 +6086,89 @@ void QmlMainWindow::createSwapchain()
     surface_create_failure_first_us = 0;
 
     const int swapchain_depth = 1;
+    const StreamProfile stream_profile = settings->GetStreamProfile();
+    const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
+    const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
+    // Whether the surface offers HDR10, for the Balanced profile ("HDR if the display has it").
+    // Windows lists this colour space when HDR is on for the display the window is on.
+    int hdr10_surface = -1;
+    if (vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR) {
+        uint32_t format_count = 0;
+        VkResult formats_result = vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR(placebo_vulkan->phys_device, surface, &format_count, nullptr);
+        if (formats_result == VK_SUCCESS && format_count > 0) {
+            std::vector<VkSurfaceFormatKHR> formats(format_count);
+            formats_result = vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR(placebo_vulkan->phys_device, surface, &format_count, formats.data());
+            if (formats_result == VK_SUCCESS || formats_result == VK_INCOMPLETE) {
+                formats.resize(format_count);
+                hdr10_surface = std::any_of(formats.begin(), formats.end(), [](const VkSurfaceFormatKHR &f) {
+                    return f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+                }) ? 1 : 0;
+            }
+        }
+    }
+    Settings::SetDisplayHdrSupport(hdr10_surface);
+    // With vsync, MAILBOX shows the newest finished frame at the next refresh without
+    // tearing and without making the renderer wait for a free image, so it has less
+    // latency than FIFO. Only ask for it when the surface lists it.
+    bool present_modes_known = false;
+    bool mailbox_supported = false;
+    if (vsync_enabled && mailbox_allowed && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
+        uint32_t mode_count = 0;
+        VkResult modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, nullptr);
+        if (modes_result == VK_SUCCESS && mode_count > 0) {
+            std::vector<VkPresentModeKHR> modes(mode_count);
+            modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, modes.data());
+            if (modes_result == VK_SUCCESS || modes_result == VK_INCOMPLETE) {
+                present_modes_known = true;
+                modes.resize(mode_count);
+                mailbox_supported = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end();
+            }
+        }
+    }
+    const VkPresentModeKHR requested_mode = !vsync_enabled ? VK_PRESENT_MODE_IMMEDIATE_KHR
+        : (mailbox_allowed && mailbox_supported) ? VK_PRESENT_MODE_MAILBOX_KHR
+        : VK_PRESENT_MODE_FIFO_KHR;
+    auto presentModeName = [](VkPresentModeKHR mode) -> const char * {
+        switch (mode) {
+        case VK_PRESENT_MODE_FIFO_KHR: return "FIFO";
+        case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
+        case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
+        case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
+        default: return "OTHER";
+        }
+    };
     struct pl_vulkan_swapchain_params swapchain_params = {
         .surface = surface,
-        // Prefer MAILBOX for vsync (lower) latency when supported).
-        .present_mode = settings->GetVSyncEnabled() ? VK_PRESENT_MODE_FIFO_KHR
-                                                    : VK_PRESENT_MODE_IMMEDIATE_KHR,
+        .present_mode = requested_mode,
         .swapchain_depth = swapchain_depth,
     };
     placebo_swapchain = pl_vulkan_create_swapchain(placebo_vulkan, &swapchain_params);
     present_vsync_enabled = swapchain_params.present_mode != VK_PRESENT_MODE_IMMEDIATE_KHR;
-    if (!placebo_swapchain && !settings->GetVSyncEnabled()) {
-        qCWarning(chiakiGui) << "Immediate present mode unsupported, falling back to FIFO VSync";
+    if (!placebo_swapchain && swapchain_params.present_mode != VK_PRESENT_MODE_FIFO_KHR) {
+        qCWarning(chiakiGui) << presentModeName(swapchain_params.present_mode) << "present mode failed, falling back to FIFO VSync";
         swapchain_params.present_mode = VK_PRESENT_MODE_FIFO_KHR;
         swapchain_params.swapchain_depth = 1;
         placebo_swapchain = pl_vulkan_create_swapchain(placebo_vulkan, &swapchain_params);
         present_vsync_enabled = true;
     }
-    qCInfo(chiakiGui).nospace()
-        << "[present] swapchain_create vsync_setting=" << (settings->GetVSyncEnabled() ? 1 : 0)
-        << " requested_mode=" << (settings->GetVSyncEnabled() ? "FIFO" : "IMMEDIATE")
-        << " selected_mode="
-        << (swapchain_params.present_mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO"
-            : swapchain_params.present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE"
-            : swapchain_params.present_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX"
-            : "OTHER")
-        << " swapchain_depth=" << swapchain_depth
-        << " present_vsync_enabled=" << (present_vsync_enabled ? 1 : 0)
-        << " created=" << (placebo_swapchain ? 1 : 0);
+    const QString present_state = QStringLiteral(
+        "backend=vulkan profile=%1 vsync=%2 mailbox_allowed=%3 requested_mode=%4 selected_mode=%5"
+        " mailbox_supported=%6 hdr10_surface=%7 swapchain_depth=%8 present_vsync_enabled=%9 created=%10")
+        .arg(Settings::StreamProfileName(stream_profile))
+        .arg(vsync_enabled ? 1 : 0)
+        .arg(mailbox_allowed ? 1 : 0)
+        .arg(QLatin1String(presentModeName(requested_mode)))
+        .arg(QLatin1String(presentModeName(swapchain_params.present_mode)))
+        .arg(QLatin1String(present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown"))
+        .arg(QLatin1String(hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0")))
+        .arg(swapchain_depth)
+        .arg(present_vsync_enabled ? 1 : 0)
+        .arg(placebo_swapchain ? 1 : 0);
+    {
+        QMutexLocker locker(&present_state_mutex);
+        last_present_state = present_state;
+    }
+    qCInfo(chiakiGui).noquote() << "[present] swapchain_create" << present_state;
     if (!placebo_swapchain) {
         vk_funcs.vkDestroySurfaceKHR(placebo_vk_inst->instance, surface, nullptr);
         surface = VK_NULL_HANDLE;
@@ -6680,6 +6801,7 @@ void QmlMainWindow::render()
         render_params = &pl_render_fast_params;
         break;
     case VideoPreset::Default:
+    case VideoPreset::Balanced:
         render_params = &pl_render_default_params;
         if (render_params->deinterlace_params)
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
@@ -6782,13 +6904,25 @@ void QmlMainWindow::render()
     const struct pl_frame *direct_frames[] = { &direct_render_frame };
     // pl_frame_mix timestamps are float before libplacebo API 387 and double from it
     const std::remove_cv_t<std::remove_pointer_t<decltype(pl_frame_mix::timestamps)>> direct_timestamps[] = { 0 };
+    summary_frame_timing = {};
+    LatencySummary::SetDirectPath(bypass_frame_queue);
     if (bypass_frame_queue) {
         AVFrame *incoming = nullptr;
         bool reset_direct_frame = false;
+        uint64_t incoming_sample_us = 0;
+        uint64_t incoming_ready_us = 0;
         {
             QMutexLocker locker(&direct_frame_mutex);
             std::swap(incoming, direct_pending_frame);
+            incoming_sample_us = direct_pending_sample_us;
+            incoming_ready_us = direct_pending_ready_us;
             reset_direct_frame = direct_frame_reset.fetchAndStoreRelaxed(0) != 0;
+        }
+        if (incoming && incoming_ready_us > 0) {
+            summary_frame_timing.sample_us = incoming_sample_us;
+            summary_frame_timing.ready_us = incoming_ready_us;
+            summary_frame_timing.pickup_us = chiaki_time_now_monotonic_us();
+            summary_frame_timing.valid = true;
         }
         if (reset_direct_frame) {
             pl_unmap_avframe(placeboGpu(), &direct_frame);
@@ -7031,6 +7165,8 @@ void QmlMainWindow::render()
     if (start_frame_us >= start_frame_begin_us)
     {
         const qint64 start_frame_block_us = start_frame_us - start_frame_begin_us;
+        if (summary_frame_timing.valid)
+            summary_frame_timing.acquire_wait_us = static_cast<uint64_t>(start_frame_block_us);
         logLatencyStats("start_frame_block", start_frame_block_us);
         const auto render_schedule_state = snapshotRenderScheduleState();
         logRenderPhaseStall(start_frame_us,
@@ -7069,6 +7205,10 @@ void QmlMainWindow::render()
     // Submit immediately and let the swapchain / render path enforce pacing.
     auto close_started_frame = [this, timer_owned_playback, present_interval_us, start_frame_us, depth_limit, pending_frame_waiting, pending_overflow_waiting, snapshotQueueDepth, snapshotRenderScheduleState, present_submit_interval_s](bool present) -> bool {
         const qint64 submit_ready_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        if (present)
+            summary_frame_timing.render_done_us = static_cast<uint64_t>(submit_ready_us);
+        else
+            summary_frame_timing.valid = false;
         const int queue_depth_now = snapshotQueueDepth();
         if (detailedVerboseTelemetryEnabled()) {
             static qint64 last_present_trace_log_us = 0;
@@ -7216,6 +7356,8 @@ void QmlMainWindow::render()
                     pl_swapchain_swap_buffers(placebo_swapchain);
                 }
                 const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+                LatencySummary::RecordPresented(summary_frame_timing, static_cast<uint64_t>(swap_us));
+                summary_frame_timing.valid = false;
                 logSwapInterval(swap_us);
                 this->last_swap_return_us.storeRelease(swap_us);
                 present_complete_us = swap_us;
@@ -7544,6 +7686,9 @@ void QmlMainWindow::render()
         params.hooks = active_hooks;
         params.num_hooks = 1;
         switch (video_preset) {
+        case VideoPreset::Balanced:
+            qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (balanced profile)";
+            break;
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)
                 qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
