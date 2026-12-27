@@ -5,6 +5,8 @@
 #include "chiaki/time.h"
 #include "streamsession.h"
 #include "threadpriority.h"
+#include "lumacrop.h"
+#include "d3d11backend.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -32,11 +34,8 @@ extern "C" {
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QFile>
-#include <QWidget>
 #include <QLabel>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QFrame>
+#include <QPainter>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLFramebufferObject>
@@ -56,6 +55,7 @@ extern "C" {
 #include <QtGlobal>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -108,191 +108,94 @@ private:
     qint64 locked_us = 0;
 };
 
-class StatsOverlayWidget : public QWidget
+// The line of StreamStats.qml in a window over the picture, for the OpenGL renderer, which draws no
+// interface over the video. The other renderers don't use it: a window over a full screen one can
+// make Windows compose both, which adds latency.
+class StatsOverlayWidget : public QLabel
 {
 public:
-    StatsOverlayWidget(QmlMainWindow *owner, QmlBackend *backend)
-        : QWidget(nullptr)
+    explicit StatsOverlayWidget(QmlMainWindow *owner)
+        : QLabel(nullptr)
         , owner(owner)
-        , backend(backend)
     {
-        setObjectName(QStringLiteral("statsOverlayWidget"));
         setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
-        setAutoFillBackground(false);
-
-        auto *outer = new QHBoxLayout(this);
-        outer->setContentsMargins(0, 0, 6, 0);
-        outer->setSpacing(0);
-        outer->addStretch(1);
-
-        auto *panel = new QFrame(this);
-        panel->setObjectName(QStringLiteral("statsPanel"));
-        panel->setStyleSheet(QStringLiteral(
-            "#statsPanel {"
-            "  background: rgba(0, 0, 0, 140);"
-            "  border-radius: 10px;"
-            "}"
-            "QLabel { color: white; }"));
-        panel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
-
-        auto *panelLayout = new QVBoxLayout(panel);
-        panelLayout->setContentsMargins(14, 12, 14, 12);
-        panelLayout->setSpacing(8);
-
-        auto makeRow = [panelLayout](const QString &title, const QColor &valueColor, QFont titleFont, QFont valueFont, QLabel *&valueLabel) {
-            auto *row = new QWidget(panelLayout->parentWidget());
-            auto *rowLayout = new QHBoxLayout(row);
-            rowLayout->setContentsMargins(0, 0, 0, 0);
-            rowLayout->setSpacing(8);
-            auto *titleLabel = new QLabel(title, row);
-            titleLabel->setFont(titleFont);
-            titleLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            titleLabel->setMinimumWidth(110);
-            auto *value = new QLabel(row);
-            value->setFont(valueFont);
-            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            value->setStyleSheet(QStringLiteral("color: %1;").arg(valueColor.name()));
-            value->setTextInteractionFlags(Qt::NoTextInteraction);
-            valueLabel = value;
-            rowLayout->addWidget(titleLabel);
-            rowLayout->addWidget(value, 1);
-            panelLayout->addWidget(row);
-            return row;
-        };
-
-        QFont titleFont;
-        titleFont.setPixelSize(15);
-        QFont valueFont;
-        valueFont.setPixelSize(18);
-        valueFont.setBold(true);
-
-        bitrateRow = makeRow(tr("Mbps"), QColor(QStringLiteral("#00a7ff")), titleFont, valueFont, bitrateValue);
-        queueRow = makeRow(tr("queue depth avg"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, queueDepthValue);
-        pendingRow = makeRow(tr("pending frame age"), QColor(QStringLiteral("#90caf9")), titleFont, valueFont, pendingAgeValue);
-        packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, packetLossValue);
-        droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, droppedFramesValue);
-        lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, lostFramesValue);
-
-        outer->addWidget(panel, 0, Qt::AlignRight | Qt::AlignVCenter);
-
-        connect(owner, &QmlMainWindow::queueDepthAverageChanged, this, &StatsOverlayWidget::refresh);
-        connect(owner, &QmlMainWindow::pendingFrameAgeChanged, this, &StatsOverlayWidget::refresh);
-        connect(owner, &QmlMainWindow::droppedFramesChanged, this, &StatsOverlayWidget::refresh);
-        if (backend) {
-            connect(backend, &QmlBackend::sessionChanged, this, [this](StreamSession *s) {
-                setSession(s);
-                refresh();
-            });
-            setSession(backend->qmlSession());
-        }
-        refresh();
+        setTextFormat(Qt::PlainText);
+        setContentsMargins(12, 4, 12, 4);
+        QFont text_font = font();
+        text_font.setPixelSize(14);
+        text_font.setWeight(QFont::DemiBold);
+        setFont(text_font);
+        QPalette colors = palette();
+        colors.setColor(QPalette::WindowText, QColor(0xf2, 0xf5, 0xf8));
+        setPalette(colors);
+        timer.setInterval(1000);
+        connect(&timer, &QTimer::timeout, this, &StatsOverlayWidget::refresh);
     }
 
     void setOverlayVisible(bool visible)
     {
-        if (visible) {
-            updateTransientParent();
-            syncGeometry();
-            refresh();
-            if (!isVisible())
-                show();
-            updateTransientParent();
-            if (owner)
-                owner->requestActivate();
-        } else {
+        if (!visible) {
+            timer.stop();
             if (QWindow *overlay_window = windowHandle())
                 overlay_window->setTransientParent(nullptr);
             hide();
+            return;
         }
+        owner->liveStats(); // The averages start now
+        timer.start();
+        refresh();
+        if (!isVisible())
+            show();
+        if (QWindow *overlay_window = windowHandle())
+            overlay_window->setTransientParent(owner);
+        owner->requestActivate();
     }
 
     void syncGeometry()
     {
-        if (!owner)
-            return;
-        const QRect g = owner->geometry();
-        if (geometry() != g)
-            setGeometry(g);
+        const QRect window = owner->geometry();
+        const QSize size = sizeHint();
+        setGeometry(QRect(QPoint(window.right() - size.width() - 12, window.top() + 10), size));
     }
 
-    void updateTransientParent()
+protected:
+    void paintEvent(QPaintEvent *event) override
     {
-        if (!owner)
-            return;
-        if (QWindow *overlay_window = windowHandle())
-            overlay_window->setTransientParent(owner);
-    }
-
-    void setSession(StreamSession *session)
-    {
-        if (session == current_session)
-            return;
-        if (current_session)
-            QObject::disconnect(current_session, nullptr, this, nullptr);
-        current_session = session;
-        if (current_session) {
-            connect(current_session, &StreamSession::MeasuredBitrateChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::AveragePacketLossChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::FramesLostChanged, this, &StatsOverlayWidget::refresh);
-            connect(current_session, &StreamSession::ConnectedChanged, this, &StatsOverlayWidget::refresh);
+        {
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0, 0, 0, 144));
+            painter.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
         }
-    }
-
-    void refresh()
-    {
-        StreamSession *session = current_session;
-        const bool hasSession = session != nullptr;
-
-        bitrateRow->setVisible(hasSession);
-        if (hasSession)
-            bitrateValue->setText(QString::number(session->GetMeasuredBitrate(), 'f', 1));
-        else
-            bitrateValue->clear();
-
-        queueRow->setVisible(true);
-        queueDepthValue->setText(QString::number(owner ? owner->queueDepthAverage() : 0.0, 'f', 1));
-        pendingRow->setVisible(true);
-        pendingAgeValue->setText(tr("%1 ms").arg((owner ? owner->pendingFrameAge() : 0.0) * 1000.0, 0, 'f', 0));
-
-        packetLossRow->setVisible(hasSession);
-        if (hasSession) {
-            const double packetLoss = session->GetAveragePacketLoss();
-            packetLossValue->setText(QStringLiteral("%1%").arg((packetLoss * 100.0), 0, 'f', 1));
-        } else {
-            packetLossValue->clear();
-        }
-
-        const int droppedFrames = owner ? owner->droppedFrames() : 0;
-        droppedFramesValue->setText(QString::number(droppedFrames));
-        droppedFramesRow->setVisible(droppedFrames > 0);
-
-        lostFramesRow->setVisible(hasSession);
-        if (hasSession)
-            lostFramesValue->setText(QString::number(session->GetFramesLost()));
-        else
-            lostFramesValue->clear();
+        QLabel::paintEvent(event);
     }
 
 private:
-    QPointer<QmlMainWindow> owner;
-    QPointer<QmlBackend> backend;
-    QPointer<StreamSession> current_session;
-    QWidget *bitrateRow = nullptr;
-    QWidget *queueRow = nullptr;
-    QWidget *pendingRow = nullptr;
-    QWidget *packetLossRow = nullptr;
-    QWidget *droppedFramesRow = nullptr;
-    QWidget *lostFramesRow = nullptr;
-    QLabel *bitrateValue = nullptr;
-    QLabel *queueDepthValue = nullptr;
-    QLabel *pendingAgeValue = nullptr;
-    QLabel *packetLossValue = nullptr;
-    QLabel *droppedFramesValue = nullptr;
-    QLabel *lostFramesValue = nullptr;
+    void refresh()
+    {
+        const QVariantMap stats = owner->liveStats();
+        const auto number = [&stats](const char *name, int decimals) {
+            const double value = stats.value(QLatin1String(name)).toDouble();
+            return value > 0 ? QString::number(value, 'f', decimals) : QStringLiteral("\u2013");
+        };
+        QStringList parts;
+        if (stats.value(QStringLiteral("loss")).toDouble() >= 0.1)
+            parts << tr("%1 % lost").arg(number("loss", 1));
+        if (owner->droppedFrames() > 0)
+            parts << tr("%1 skipped").arg(owner->droppedFrames());
+        parts << number("fps", 0) + QStringLiteral(" fps") << tr("PC %1 ms").arg(number("latency", 1))
+              << number("bitrate", 1) + QStringLiteral(" Mbps");
+        setText(parts.join(QStringLiteral("   ")));
+        syncGeometry();
+    }
+
+    QmlMainWindow *owner;
+    QTimer timer;
 };
 
 class DeferredPresentPacerThread final : public QThread
@@ -2204,18 +2107,29 @@ static void placebo_log_cb(void *user, pl_log_level level, const char *msg)
     }
 }
 
+// Undo with pl_unmap_avframe
+static bool map_video_frame(pl_gpu gpu, struct pl_frame *out, const AVFrame *frame, pl_tex *tex, D3D11Backend *d3d11)
+{
+#if defined(Q_OS_WIN)
+    if (d3d11 && frame->format == AV_PIX_FMT_D3D11)
+        return d3d11->mapFrame(out, frame);
+#else
+    Q_UNUSED(d3d11);
+#endif
+    pl_avframe_params av_params = {};
+    av_params.frame = frame;
+    av_params.tex = tex;
+    return pl_map_avframe_ex(gpu, out, &av_params);
+}
+
 static bool map_frame(pl_gpu gpu, pl_tex *tex,
                       const struct pl_source_frame *src,
                       struct pl_frame *out_frame)
 {
     AVFrame *frame = reinterpret_cast<AVFrame *>(src->frame_data);
     QmlMainWindow *q = reinterpret_cast<QmlMainWindow *>(frame->opaque);
-    pl_avframe_params av_params{
-        .frame      = frame,
-        .tex        = tex,};
     const qint64 map_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-    bool ok = pl_map_avframe_ex(gpu, out_frame, &av_params
-    );
+    bool ok = map_video_frame(gpu, out_frame, frame, tex, q ? q->d3d11Backend() : nullptr);
     const qint64 map_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (map_end_us >= map_begin_us && map_end_us - map_begin_us >= 500) {
         CHIAKI_NOISY_DEBUG().nospace()
@@ -2427,7 +2341,7 @@ static const char *render_params_path()
     return qPrintable(path);
 }
 
-static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path)
+static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path, const QList<QPair<QByteArray, QByteArray>> &replacements = {})
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -2436,55 +2350,134 @@ static const struct pl_hook *load_mpv_hook(pl_gpu gpu, const QString &path)
     }
 
     QByteArray shader = file.readAll();
+    for (const auto &replacement : replacements)
+        shader.replace(replacement.first, replacement.second);
     const struct pl_hook *hook = pl_mpv_user_shader_parse(gpu, shader.constData(), static_cast<size_t>(shader.size()));
     if (!hook)
         qCWarning(chiakiGui) << "Failed to parse shader resource" << path;
     return hook;
 }
 
-static bool uses_fsrcnnx(PlaceboUpscaler upscaler)
+// Sets a parameter of a hook. The renderer reads it when it draws the next frame.
+static void set_hook_parameter(const struct pl_hook *hook, const char *name, float value)
 {
-    return upscaler == PlaceboUpscaler::FSRCNNX8 || upscaler == PlaceboUpscaler::FSRCNNX16;
+    for (int i = 0; hook && i < hook->num_parameters; i++) {
+        const struct pl_hook_par &parameter = hook->parameters[i];
+        if (strcmp(parameter.name, name) != 0)
+            continue;
+        if (parameter.type == PL_VAR_FLOAT)
+            parameter.data->f = value;
+        else
+            parameter.data->i = static_cast<int>(value);
+        return;
+    }
 }
 
+// VK_PRESENT_MODE_FIFO_LATEST_READY_EXT, which older Vulkan headers do not have
+static constexpr VkPresentModeKHR fifo_latest_ready_mode = static_cast<VkPresentModeKHR>(1000361000);
+
 static constexpr float spatial_upscale_threshold = 1.2f;
+// Up to this output height the automatic choice adds no upscaler of its own
+static constexpr float automatic_upscale_min_height = 1080.5f;
+
+// The buttons at the sides of the picture appear when the mouse moves this much, and go away
+// after this long without moving it
+static constexpr int POINTER_MOVE_PIXELS = 8;
+static constexpr int POINTER_IDLE_MS = 2500;
+static constexpr int POINTER_IDLE_OVER_BUTTONS_MS = 6000;
 
 static bool uses_custom_upscale_hook(PlaceboUpscaler upscaler)
 {
-    return upscaler == PlaceboUpscaler::FSR || uses_fsrcnnx(upscaler);
+    switch (upscaler) {
+    case PlaceboUpscaler::FSR:
+    case PlaceboUpscaler::FSRCNNX8:
+    case PlaceboUpscaler::FSRCNNX16:
+    case PlaceboUpscaler::MWSR:
+    case PlaceboUpscaler::SGSR:
+    case PlaceboUpscaler::Automatic:
+    case PlaceboUpscaler::VeloxSR:
+        return true;
+    default:
+        return false;
+    }
 }
 
-static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset preset,
-                                                 PlaceboUpscaler upscaler,
-                                                 float upscale_factor,
-                                                 const struct pl_hook *fsr_hook,
-                                                 const struct pl_hook *hook8,
-                                                 const struct pl_hook *hook16)
+struct SpatialHook
+{
+    const struct pl_hook *hook = nullptr;
+    const char *name = "none"; // For the log
+    bool scales_padding = false; // It gives the size of the window to the whole texture, not only to the picture
+};
+
+struct SpatialHooks
+{
+    SpatialHook fsr;
+    SpatialHook veloxsr;
+    SpatialHook fsrcnnx8;
+    SpatialHook fsrcnnx16;
+    SpatialHook mwsr;
+    SpatialHook sgsr;
+};
+
+static SpatialHook select_spatial_hook(QmlMainWindow::VideoPreset preset,
+                                       PlaceboUpscaler upscaler,
+                                       float upscale_factor,
+                                       float output_height,
+                                       bool integrated_gpu,
+                                       const SpatialHooks &hooks)
 {
     if (upscale_factor <= 1.0f)
-        return nullptr;
+        return {};
+
+    const bool large_upscale = upscale_factor >= spatial_upscale_threshold;
+    // MWSR is one pass, several times faster than FSR's two, which is what an integrated card needs
+    const SpatialHook automatic = output_height < automatic_upscale_min_height ? SpatialHook{}
+        : integrated_gpu ? hooks.mwsr
+        : hooks.fsr;
 
     switch (preset) {
     case QmlMainWindow::VideoPreset::Balanced:
-        return fsr_hook;
+        return automatic;
+    case QmlMainWindow::VideoPreset::Quality:
+        return large_upscale ? hooks.veloxsr : hooks.fsr;
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+        return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+        return large_upscale ? hooks.fsrcnnx16 : hooks.fsr;
     case QmlMainWindow::VideoPreset::Custom:
         switch (upscaler) {
         case PlaceboUpscaler::FSR:
-            return fsr_hook;
+            return hooks.fsr;
+        case PlaceboUpscaler::VeloxSR:
+            return large_upscale ? hooks.veloxsr : hooks.fsr;
         case PlaceboUpscaler::FSRCNNX8:
-            return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+            return large_upscale ? hooks.fsrcnnx8 : hooks.fsr;
         case PlaceboUpscaler::FSRCNNX16:
-            return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+            return large_upscale ? hooks.fsrcnnx16 : hooks.fsr;
+        case PlaceboUpscaler::MWSR:
+            return hooks.mwsr;
+        case PlaceboUpscaler::SGSR:
+            return hooks.sgsr;
+        case PlaceboUpscaler::Automatic:
+            return automatic;
         default:
-            return nullptr;
+            return {};
         }
     default:
-        return nullptr;
+        return {};
     }
+}
+
+// Grows the area until it holds everything that an item and those inside it draw
+static void add_drawn_area(const QQuickItem *item, QRectF &area)
+{
+    if (!item->isVisible() || item->opacity() <= 0.0)
+        return;
+    if (item->flags().testFlag(QQuickItem::ItemHasContents)) // The bounds of a text can be larger than its item
+        area |= item->mapRectToScene(item->boundingRect() | QRectF(0.0, 0.0, item->width(), item->height()));
+    const QList<QQuickItem *> children = item->childItems();
+    for (const QQuickItem *child : children)
+        add_drawn_area(child, area);
 }
 
 static void clearQuickOpenGLTarget(QOpenGLFramebufferObject *fbo)
@@ -2513,6 +2506,10 @@ pl_gpu QmlMainWindow::placeboGpu() const
         return placebo_vulkan->gpu;
     if (placebo_opengl)
         return placebo_opengl->gpu;
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->gpu();
+#endif
     return nullptr;
 }
 
@@ -2565,8 +2562,9 @@ QmlMainWindow::~QmlMainWindow()
     Q_ASSERT(!placebo_swapchain);
 
     // A normal exit isn't a crash, whether or not Vulkan showed a frame or the queued clear ran
-    if (settings && render_backend == RenderBackend::Vulkan) {
+    if (settings && render_backend != RenderBackend::OpenGL) {
         settings->SetVulkanStartupPending(false);
+        settings->SetD3D11StartupPending(false);
         settings->Sync();
     }
 
@@ -2689,14 +2687,24 @@ QmlMainWindow::~QmlMainWindow()
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
     pl_mpv_user_shader_destroy(&fsr_hook);
+    pl_mpv_user_shader_destroy(&mwsr_hook);
+    pl_mpv_user_shader_destroy(&sgsr_hook);
+    pl_mpv_user_shader_destroy(&rcas_luma_hook);
+    pl_mpv_user_shader_destroy(&rcas_rgb_hook);
+    velox_sr.reset();
+    fast_fsrcnnx_8.reset();
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
         pl_vulkan_destroy(&placebo_vulkan);
         pl_vk_inst_destroy(&placebo_vk_inst);
-    } else {
+    } else if (render_backend == RenderBackend::OpenGL) {
         pl_opengl_destroy(&placebo_opengl);
     }
+#if defined(Q_OS_WIN)
+    delete d3d11;
+    d3d11 = nullptr;
+#endif
     delete qt_vk_inst;
     delete qt_gl_offscreen_surface;
     delete qt_gl_context;
@@ -2763,6 +2771,7 @@ void QmlMainWindow::setKeepVideo(bool keep)
 
 void QmlMainWindow::grabInput()
 {
+    setPointerActive(false);
     setCursor(Qt::ArrowCursor);
     grab_input++;
     if (session)
@@ -2778,6 +2787,90 @@ void QmlMainWindow::releaseInput()
         setCursor(Qt::BlankCursor);
     if (session)
         session->BlockInput(grab_input);
+}
+
+void QmlMainWindow::setPointerAreas(QObject *owner, const QVariantList &areas)
+{
+    // While one screen replaces another both have buttons, and the first one goes away later
+    if (areas.isEmpty() && owner != pointer_areas_owner)
+        return;
+    pointer_areas_owner = areas.isEmpty() ? nullptr : owner;
+    pointer_areas.clear();
+    for (const QVariant &area : areas)
+        pointer_areas.append(area.toRectF());
+}
+
+bool QmlMainWindow::inPointerArea(const QPointF &position) const
+{
+    return pointer_active && std::any_of(pointer_areas.cbegin(), pointer_areas.cend(),
+                                         [&position](const QRectF &area) { return area.contains(position); });
+}
+
+void QmlMainWindow::setPointerActive(bool active)
+{
+    pointer_rest_known = false;
+    pointer_pressed_area = false;
+    if (pointer_active == active)
+        return;
+    pointer_active = active;
+    if (!active)
+        pointer_idle_timer->stop();
+    if (!grab_input && has_video && settings->GetHideCursor())
+        setCursor(active ? Qt::ArrowCursor : Qt::BlankCursor);
+    emit pointerActiveChanged();
+}
+
+void QmlMainWindow::notePointerMove(const QPoint &position)
+{
+    if (!pointer_active) {
+        // Windows sends moves without any, and a knock on the desk moves the mouse a bit
+        if (!pointer_rest_known) {
+            pointer_rest_known = true;
+            pointer_rest = position;
+        }
+        if ((position - pointer_rest).manhattanLength() < POINTER_MOVE_PIXELS || !settings->GetStreamButtons())
+            return;
+        setPointerActive(true);
+        pointer_idle_timer->start(POINTER_IDLE_MS);
+    }
+    // The timer looks at this when it ends, so that a mouse with 1000 moves a second doesn't restart it each time
+    pointer_last_move.start();
+}
+
+void QmlMainWindow::pointerIdle()
+{
+    if (!pointer_active)
+        return;
+    const bool over_buttons = inPointerArea(mapFromGlobal(QCursor::pos()));
+    const qint64 left_ms = (over_buttons ? POINTER_IDLE_OVER_BUTTONS_MS : POINTER_IDLE_MS) - pointer_last_move.elapsed();
+    if (pointer_pressed_area)
+        pointer_idle_timer->start(POINTER_IDLE_MS);
+    else if (left_ms > 0)
+        pointer_idle_timer->start(static_cast<int>(left_ms));
+    else
+        setPointerActive(false);
+}
+
+bool QmlMainWindow::drawInterfaceWithVideo()
+{
+    // Presenting the same picture again to draw the statistics could make the next one wait, so what
+    // nobody is waiting for is drawn along with it. The timer is for when the video stops.
+    constexpr int WAIT_MS = 50;
+    if (render_backend == RenderBackend::OpenGL || !has_video || !session || pointer_active || grab_input ||
+        overlay_interaction_active.loadRelaxed())
+        return false;
+    if (!interface_wait_timer) {
+        interface_wait_timer = new QTimer(this);
+        interface_wait_timer->setSingleShot(true);
+        interface_wait_timer->setInterval(WAIT_MS);
+        connect(interface_wait_timer, &QTimer::timeout, this, [this]() {
+            if (quick_need_sync.loadRelaxed() || quick_need_render.loadRelaxed())
+                scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+        });
+    }
+    if (!interface_wait_timer->isActive())
+        interface_wait_timer->start();
+    return true;
 }
 
 void QmlMainWindow::requestOverlayUpdate()
@@ -2824,10 +2917,10 @@ void QmlMainWindow::setStatsOverlayActive(bool active)
 {
     const bool previous = stats_overlay_visible;
     stats_overlay_visible = active;
+    if (active && !stats_overlay_widget)
+        stats_overlay_widget = new StatsOverlayWidget(this);
     if (stats_overlay_widget)
         stats_overlay_widget->setOverlayVisible(active);
-    if (active)
-        updateStatsOverlayGeometry();
     if (previous != stats_overlay_visible)
         emit statsOverlayActiveChanged();
 }
@@ -2839,7 +2932,7 @@ void QmlMainWindow::noteLoadingTransitionComplete()
 
 void QmlMainWindow::updateStatsOverlayGeometry()
 {
-    if (stats_overlay_widget)
+    if (stats_overlay_widget && stats_overlay_visible)
         stats_overlay_widget->syncGeometry();
 }
 
@@ -2878,6 +2971,7 @@ QmlMainWindow::VideoPreset QmlMainWindow::videoPreset() const
 void QmlMainWindow::setVideoPreset(VideoPreset preset)
 {
     video_preset = preset;
+    gpu_load_reset.storeRelaxed(1);
     schedule_frame_mixer_active.storeRelaxed(configuredFrameMixerEnabledForScheduling() ? 1 : 0);
     emit videoPresetChanged();
 }
@@ -2888,9 +2982,9 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
     if(profile.isEmpty())
-        QGuiApplication::setApplicationDisplayName("chiaki-ng");
+        QGuiApplication::setApplicationDisplayName("VeloxPlay");
     else
-        QGuiApplication::setApplicationDisplayName(QString("chiaki-ng:%1").arg(profile));
+        QGuiApplication::setApplicationDisplayName(QString("VeloxPlay:%1").arg(profile));
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
@@ -2978,6 +3072,7 @@ const struct pl_filter_config *QmlMainWindow::effectiveFrameMixerConfig(const st
     case VideoPreset::Default:
     case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
         return frame_mixer_config(settings);
@@ -3004,6 +3099,7 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     case VideoPreset::Default:
     case VideoPreset::Balanced:
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
     case VideoPreset::HighQualitySpatial:
     case VideoPreset::HighQualityAdvancedSpatial:
         return frame_mixer_config(settings) != nullptr;
@@ -3028,6 +3124,8 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
 
     if (!frame.frame)
         return;
+    if (!startup_warmup_frame_active)
+        frames_arrived.fetchAndAddRelaxed(1);
 
     if (bypass_frame_queue) {
         {
@@ -4800,6 +4898,35 @@ AVBufferRef *QmlMainWindow::vulkanHwDeviceCtx()
     return vulkan_hw_dev_ctx;
 }
 
+AVBufferRef *QmlMainWindow::d3d11HwDeviceCtx()
+{
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->hwDeviceCtx();
+#endif
+    return nullptr;
+}
+
+bool QmlMainWindow::canRenderHwFrame(const AVFrame *frame) const
+{
+    if (!frame || !frame->hw_frames_ctx)
+        return true;
+
+    switch (frame->format) {
+    case AV_PIX_FMT_VULKAN:
+        return render_backend == RenderBackend::Vulkan;
+#if defined(Q_OS_LINUX)
+    case AV_PIX_FMT_VAAPI:
+        return render_backend == RenderBackend::Vulkan;
+#elif defined(Q_OS_WIN)
+    case AV_PIX_FMT_D3D11:
+        return d3d11 && d3d11->ownsFrame(frame);
+#endif
+    default:
+        return false;
+    }
+}
+
 bool QmlMainWindow::makeOpenGLContextCurrent()
 {
     if (!qt_gl_context)
@@ -4848,7 +4975,9 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 {
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
-    setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
+    setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface
+        : render_backend == RenderBackend::D3D11 ? QWindow::Direct3DSurface
+        : QWindow::OpenGLSurface);
     qparams = {};
     qparams.drift_compensation = 1e-3;
     qparams.interpolation_threshold = 0.01;
@@ -4959,6 +5088,44 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
     };
     placebo_log = pl_log_create(PL_API_VER, &log_params);
 
+    if (render_backend == RenderBackend::D3D11) {
+        QString failure;
+        if (qEnvironmentVariableIsSet("CHIAKI_FORCE_D3D11_FALLBACK")) {
+            failure = qEnvironmentVariable("CHIAKI_FORCE_D3D11_FALLBACK_REASON",
+                tr("Direct3D 11 was turned off for this launch."));
+        } else if (settings->GetD3D11StartupPending()) {
+            // As for Vulkan below: the last launch closed before showing a frame
+            settings->SetRenderBackend(RenderBackend::Vulkan);
+            settings->SetD3D11StartupPending(false);
+            failure = tr("The app closed while starting Direct3D 11 last time, so it now uses Vulkan. "
+                         "You can switch back under Settings > Video > Renderer Backend.");
+        } else {
+#if defined(Q_OS_WIN)
+            settings->SetD3D11StartupPending(true);
+            settings->Sync();
+            QString error;
+            d3d11 = D3D11Backend::create(placebo_log, &error);
+            if (d3d11) {
+                amd_card = d3d11->vendorId() == 0x1002;
+                nvidia_card = d3d11->vendorId() == 0x10de;
+                integrated_gpu = d3d11->integratedGpu();
+            } else {
+                failure = tr("Direct3D 11 could not start, so Vulkan is being used for this launch. Reason: %1").arg(error);
+                settings->SetD3D11StartupPending(false);
+            }
+#else
+            failure = tr("Direct3D 11 is only available on Windows. Vulkan is being used instead.");
+#endif
+        }
+        if (!failure.isEmpty()) {
+            qCWarning(chiakiGui) << "Direct3D 11 renderer not used:" << failure;
+            pending_renderer_fallback_reason = failure;
+            settings->Sync();
+            render_backend = RenderBackend::Vulkan;
+            setSurfaceType(QWindow::VulkanSurface);
+        }
+    }
+
     if (render_backend == RenderBackend::Vulkan) {
         if (qEnvironmentVariableIsSet("CHIAKI_FORCE_VULKAN_FALLBACK")) {
             QString reason = qEnvironmentVariable("CHIAKI_FORCE_VULKAN_FALLBACK_REASON");
@@ -4972,7 +5139,7 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             // The last launch closed before Vulkan showed a frame, which is how a crash inside the
             // Vulkan driver or a third-party Vulkan layer looks; keep OpenGL until switched back
             settings->SetRenderBackend(RenderBackend::OpenGL);
-            fallbackToOpenGL(tr("chiaki-ng closed while starting Vulkan last time, so it now uses OpenGL. "
+            fallbackToOpenGL(tr("VeloxPlay closed while starting Vulkan last time, so it now uses OpenGL. "
                                 "You can switch back under Settings > Video > Renderer Backend."));
             goto renderer_backend_ready;
         }
@@ -5044,7 +5211,24 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME,
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+            VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME,
+#endif
+#ifdef VK_KHR_present_mode_fifo_latest_ready
+            VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME,
+#endif
         };
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+        // libplacebo turns off the features the device does not have
+        VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT latest_ready_features = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT,
+            .presentModeFifoLatestReady = VK_TRUE,
+        };
+        VkPhysicalDeviceFeatures2 extra_features = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            .pNext = &latest_ready_features,
+        };
+#endif
 
         struct pl_vulkan_params vulkan_params = {
             .instance = placebo_vk_inst->instance,
@@ -5053,7 +5237,10 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             PL_VULKAN_DEFAULTS
             .extra_queues = VK_QUEUE_VIDEO_DECODE_BIT_KHR,
             .opt_extensions = opt_dev_extensions,
-            .num_opt_extensions = 4,
+            .num_opt_extensions = static_cast<int>(std::size(opt_dev_extensions)),
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+            .features = &extra_features,
+#endif
         };
         placebo_vulkan = pl_vulkan_create(placebo_log, &vulkan_params);
         if (!placebo_vulkan) {
@@ -5090,6 +5277,13 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         vk_funcs.vkGetPhysicalDeviceProperties2(placebo_vulkan->phys_device, &device_props);
         vk_device_props = device_props.properties;
         vk_device_driver_props = driver_props;
+#ifdef VK_EXT_present_mode_fifo_latest_ready
+        for (auto *feature = static_cast<const VkBaseInStructure *>(placebo_vulkan->features->pNext); feature; feature = feature->pNext) {
+            if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT)
+                vk_fifo_latest_ready = reinterpret_cast<const VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT *>(feature)->presentModeFifoLatestReady;
+        }
+#endif
+        integrated_gpu = vk_device_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         if(vk_device_props.vendorID == 0x1002)
         {
             amd_card = true;
@@ -5104,7 +5298,7 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         }
 vulkan_setup_done:
         ;
-    } else {
+    } else if (render_backend == RenderBackend::OpenGL) {
         if (!initOpenGLBackend())
             qFatal("Failed initializing OpenGL backend");
     }
@@ -5151,11 +5345,17 @@ renderer_backend_ready:
     quick_render = new RenderControl(this);
 
     QQuickWindow::setDefaultAlphaBuffer(true);
-    QQuickWindow::setGraphicsApi(render_backend == RenderBackend::Vulkan ? QSGRendererInterface::Vulkan : QSGRendererInterface::OpenGL);
+    QQuickWindow::setGraphicsApi(render_backend == RenderBackend::Vulkan ? QSGRendererInterface::Vulkan
+        : render_backend == RenderBackend::D3D11 ? QSGRendererInterface::Direct3D11
+        : QSGRendererInterface::OpenGL);
     quick_window = new QQuickWindow(quick_render);
     if (render_backend == RenderBackend::Vulkan) {
         quick_window->setVulkanInstance(qt_vk_inst);
         quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(placebo_vulkan->phys_device, placebo_vulkan->device, placebo_vulkan->queue_graphics.index));
+#if defined(Q_OS_WIN)
+    } else if (render_backend == RenderBackend::D3D11) {
+        quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(d3d11->device(), d3d11->context()));
+#endif
     } else {
         quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(qt_gl_context));
     }
@@ -5179,14 +5379,19 @@ renderer_backend_ready:
         qml_engine->setIncubationController(quick_window->incubationController());
     connect(qml_engine, &QQmlEngine::quit, this, &QWindow::close);
 
+    pointer_idle_timer = new QTimer(this);
+    pointer_idle_timer->setSingleShot(true);
+    connect(pointer_idle_timer, &QTimer::timeout, this, &QmlMainWindow::pointerIdle);
+
     backend = new QmlBackend(settings, this);
-    stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
         session = s;
         stream_session_active.storeRelease(s ? 1 : 0);
+        gpu_load_reset.storeRelaxed(1);
         startup_video_visible_generation.fetchAndAddRelaxed(1);
+        setPointerActive(false);
         grab_input = 0;
         if (session)
             session->BlockInput(0);
@@ -5287,7 +5492,9 @@ renderer_backend_ready:
             quick_need_render.storeRelaxed(1);
             setStreamMaxFPS(60);
             setStreamWindowAdjustable(false);
-            if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
+            // between two tries of the same connection the window stays as it is
+            if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope"
+                && backend->connectState() != QmlBackend::PsnConnectState::Retrying)
             {
                 if(!this->settings->GetGeometry().isEmpty())
                 {
@@ -5318,10 +5525,14 @@ renderer_backend_ready:
 
     connect(quick_render, &QQuickRenderControl::sceneChanged, this, [this]() {
         armQuickNeedSync("sceneChanged");
+        if (drawInterfaceWithVideo())
+            return;
         scheduleUpdate(render_backend != RenderBackend::OpenGL, UpdateRequestReason::SceneChanged);
     });
     connect(quick_render, &QQuickRenderControl::renderRequested, this, [this]() {
         quick_need_render.storeRelaxed(1);
+        if (drawInterfaceWithVideo())
+            return;
         scheduleUpdate(render_backend != RenderBackend::OpenGL, UpdateRequestReason::RenderRequested);
     });
 
@@ -5350,12 +5561,53 @@ renderer_backend_ready:
     pl_options_reset(this->renderparams_opts, &pl_render_high_quality_params);
     this->renderparams_changed = true;
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
+    this->mwsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/MWSR.glsl"));
+    this->sgsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/SGSR.glsl"));
+    this->rcas_luma_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/RCAS.glsl"),
+        { { "@HOOK@", "LUMA" }, { "@COMPONENTS@", "//!COMPONENTS 1" }, { "@LUMA_ONLY@", "1" } });
+    this->rcas_rgb_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/RCAS.glsl"),
+        { { "@HOOK@", "MAIN" }, { "@COMPONENTS@\n", "" }, { "@LUMA_ONLY@", "0" } });
+    sharpness.storeRelaxed(settings->GetSharpness());
+    hdr_off.storeRelaxed(settings->GetHdrMode() == HdrMode::Off ? 1 : 0);
+    connect(this, &QWindow::screenChanged, this, &QmlMainWindow::updateDisplayHdr);
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
-
+    loadComputeUpscalers();
 
     setVideoPreset(streamProfileVideoPreset());
     setZoomFactor(settings->GetZoomFactor());
+}
+
+// Whether the shaders can calculate with 16 bits
+bool QmlMainWindow::hasHalfFloats() const
+{
+#if defined(Q_OS_WIN)
+    if (d3d11)
+        return d3d11->halfFloats();
+#endif
+    if (render_backend != RenderBackend::Vulkan || !placebo_vulkan)
+        return false;
+    for (auto *feature = static_cast<const VkBaseInStructure *>(placebo_vulkan->features->pNext); feature; feature = feature->pNext) {
+        if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+            return reinterpret_cast<const VkPhysicalDeviceVulkan12Features *>(feature)->shaderFloat16;
+        if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES)
+            return reinterpret_cast<const VkPhysicalDeviceShaderFloat16Int8Features *>(feature)->shaderFloat16;
+    }
+    return false;
+}
+
+void QmlMainWindow::loadComputeUpscalers()
+{
+    const auto read = [](const char *name) {
+        QFile file(QStringLiteral(":/shaders/") + QLatin1String(name));
+        return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll()) : QString();
+    };
+    const bool half_floats = hasHalfFloats();
+    velox_sr = VeloxSr::Create(placeboGpu(), read("VeloxSR.txt"), half_floats);
+    fast_fsrcnnx_8 = Fsrcnnx::Create(placeboGpu(), read("FSRCNNX_x2_8-0-4-1.glsl"), half_floats);
+    qCInfo(chiakiGui).nospace() << "[upscaler] VeloxSR=" << (velox_sr ? 1 : 0)
+        << " FSRCNNX8 compute_shaders=" << (fast_fsrcnnx_8 ? 1 : 0)
+        << " half_floats=" << (half_floats ? 1 : 0);
 }
 
 void QmlMainWindow::drainRenderThread()
@@ -5410,6 +5662,15 @@ void QmlMainWindow::fullscreenTime()
         was_maximized = false;
     showFullScreen();
 }
+
+void QmlMainWindow::toggleFullscreen()
+{
+    if (windowState() != Qt::WindowFullScreen)
+        fullscreenTime();
+    else
+        normalTime();
+}
+
 void QmlMainWindow::update()
 {
     Q_ASSERT(QThread::currentThread() == QGuiApplication::instance()->thread());
@@ -5449,6 +5710,10 @@ void QmlMainWindow::scheduleUpdate(bool force, UpdateRequestReason reason)
         QMetaObject::invokeMethod(this, [this, force, reason]() { scheduleUpdate(force, reason); }, Qt::QueuedConnection);
         return;
     }
+
+    // These two are for frames of the video
+    if (reason != UpdateRequestReason::PendingFrame && reason != UpdateRequestReason::FinalizePending)
+        redraw_requested.storeRelaxed(1);
 
     const bool ui_priority = render_backend != RenderBackend::OpenGL &&
         (reason == UpdateRequestReason::SceneChanged ||
@@ -5860,7 +6125,7 @@ void QmlMainWindow::completeStartupVideoVisibility(quint64 generation)
 
     has_video = true;
     startup_first_real_frame_queued_pending_visibility.storeRelease(0);
-    if (!grab_input && settings->GetHideCursor())
+    if (!grab_input && !pointer_active && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     emit hasVideoChanged();
     startup_video_visible_refresh_pending.storeRelease(1);
@@ -5889,11 +6154,11 @@ QmlMainWindow::VideoPreset QmlMainWindow::streamProfileVideoPreset() const
         // pl_render_fast_params: no scalers, dithering or deband; no spatial upscaler
         return VideoPreset::Fast;
     case StreamProfile::Balanced:
-        // pl_render_default_params, plus FSR (with its mild RCAS sharpening) when upscaling
+        // pl_render_default_params, plus the automatic upscaler: FSR, or MWSR on integrated graphics
         return VideoPreset::Balanced;
     case StreamProfile::Quality:
-        // pl_render_high_quality_params (deband included), plus FSRCNNX x2 8-0-4-1 when upscaling
-        return VideoPreset::HighQualitySpatial;
+        // pl_render_high_quality_params (deband included), plus VeloxSR when upscaling
+        return VideoPreset::Quality;
     case StreamProfile::Custom:
         break;
     }
@@ -5924,6 +6189,19 @@ void QmlMainWindow::logPresentState()
     qCInfo(chiakiGui).noquote() << "[present] current" << (state.isEmpty() ? QStringLiteral("unknown") : state);
 }
 
+void QmlMainWindow::checkGpuLoad(uint64_t gpu_us, bool new_picture)
+{
+    if (gpu_load_reset.fetchAndStoreRelaxed(0) != 0) {
+        gpu_load.Reset();
+        logged_composition.clear(); // every session has its own log
+    }
+    gpu_load.Drawn(chiaki_time_now_monotonic_us(), gpu_us, static_cast<uint64_t>(stream_configured_frame_interval_ms * 1000.0),
+                   frames_arrived.loadRelaxed(), bypass_frame_queue, new_picture);
+    const int too_much = gpu_load.TooMuch() ? 1 : 0;
+    if (gpu_too_much.fetchAndStoreRelaxed(too_much) != too_much)
+        qCInfo(chiakiGui).nospace() << "[gpu] too_heavy=" << too_much << " frame_ms=" << gpu_us / 1000.0;
+}
+
 void QmlMainWindow::applyStreamProfile()
 {
     const VideoPreset preset = streamProfileVideoPreset();
@@ -5936,6 +6214,64 @@ void QmlMainWindow::applyStreamProfile()
     setVideoPreset(preset);
     renderparams_changed = true;
     updateVSync();
+}
+
+QVariantMap QmlMainWindow::liveStats()
+{
+    const LatencySummary::Live live = LatencySummary::TakeLive();
+    QVariantMap stats;
+    stats[QStringLiteral("fps")] = live.fps;
+    stats[QStringLiteral("latency")] = live.total_ms;
+    stats[QStringLiteral("gpu")] = live.gpu_ms;
+    stats[QStringLiteral("gpuTooMuch")] = gpu_too_much.loadRelaxed() != 0;
+    stats[QStringLiteral("network")] = session ? session->GetNetworkRttMs() : 0.0;
+    stats[QStringLiteral("bitrate")] = session ? session->GetMeasuredBitrate() : 0.0;
+    const double loss = session ? session->GetAveragePacketLoss() * 100.0 : 0.0;
+    stats[QStringLiteral("loss")] = std::isfinite(loss) ? loss : 0.0;
+    stats[QStringLiteral("dropped")] = droppedFrames();
+    stats[QStringLiteral("upscaler")] = QString::fromLatin1(live.upscaler);
+    stats[QStringLiteral("sourceHeight")] = shown_source_height.loadRelaxed();
+    stats[QStringLiteral("sourceHdr")] = shown_source_hdr.loadRelaxed() != 0;
+    stats[QStringLiteral("outputHdr")] = shown_output_hdr.loadRelaxed() != 0;
+    stats[QStringLiteral("outputHeight")] = shown_output_height.loadRelaxed();
+    return stats;
+}
+
+void QmlMainWindow::updateSharpness()
+{
+    sharpness.storeRelaxed(settings->GetSharpness());
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+}
+
+void QmlMainWindow::updateHdrMode()
+{
+    // Off shows the picture without HDR from now on, but the console only starts or stops sending it
+    // with the next session
+    hdr_off.storeRelaxed(settings->GetHdrMode() == HdrMode::Off ? 1 : 0);
+    qCInfo(chiakiGui).noquote() << "[hdr] mode" << Settings::HdrModeName(settings->GetHdrMode());
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+}
+
+void QmlMainWindow::updateDisplayHdr()
+{
+#if defined(Q_OS_WIN)
+    const int hdr = D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId()));
+    if (hdr < 0 || hdr == Settings::GetDisplayHdrSupport())
+        return;
+    qCInfo(chiakiGui) << "[hdr] the display changed, hdr10 =" << hdr;
+    Settings::SetDisplayHdrSupport(hdr);
+    scheduleUpdate(true, UpdateRequestReason::SceneChanged);
+#endif
+}
+
+bool QmlMainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+#if defined(Q_OS_WIN)
+    // Also sent when HDR is turned on or off, which may take a moment to finish
+    if (static_cast<MSG *>(message)->message == WM_DISPLAYCHANGE)
+        QTimer::singleShot(1000, this, &QmlMainWindow::updateDisplayHdr);
+#endif
+    return QWindow::nativeEvent(type, message, result);
 }
 
 void QmlMainWindow::updateVSync()
@@ -5954,6 +6290,14 @@ void QmlMainWindow::updateVSync()
         }
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        // Chosen for each present, so the swapchain stays as it is
+        updateD3D11PresentMode();
+        logPresentState();
+        return;
+    }
+#endif
     if (render_backend != RenderBackend::Vulkan)
         return;
     armQuickNeedSync("updateVSync");
@@ -5975,12 +6319,69 @@ void QmlMainWindow::updateVulkanDeferredSwap()
         scheduleUpdate(true, UpdateRequestReason::VSync);
 }
 
+#if defined(Q_OS_WIN)
+void QmlMainWindow::updateD3D11PresentMode()
+{
+    const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
+    const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
+    const D3D11Backend::PresentMode mode = !vsync_enabled ? D3D11Backend::PresentMode::Immediate
+        : mailbox_allowed ? D3D11Backend::PresentMode::Mailbox
+        : D3D11Backend::PresentMode::Fifo;
+    d3d11->setPresentMode(mode);
+    present_vsync_enabled = mode != D3D11Backend::PresentMode::Immediate;
+
+    QMutexLocker locker(&present_state_mutex);
+    last_present_state = QStringLiteral("backend=d3d11 profile=%1 vsync=%2 mailbox_allowed=%3 selected_mode=%4 tearing_supported=%5 hdr10_surface=%6 %7")
+        .arg(Settings::StreamProfileName(settings->GetStreamProfile()))
+        .arg(vsync_enabled ? 1 : 0)
+        .arg(mailbox_allowed ? 1 : 0)
+        .arg(QLatin1String(D3D11Backend::presentModeName(mode)))
+        .arg(d3d11->tearingSupported() ? 1 : 0)
+        .arg(Settings::GetDisplayHdrSupport())
+        .arg(d3d11_swapchain_state);
+}
+
+void QmlMainWindow::logComposition()
+{
+    const char *composition = d3d11->composition();
+    if (!composition)
+        return;
+    const QString state = QStringLiteral("composition=%1 window=%2x%3")
+        .arg(QLatin1String(composition)).arg(swapchain_size.width()).arg(swapchain_size.height());
+    if (state == logged_composition)
+        return;
+    logged_composition = state;
+    qCInfo(chiakiGui).noquote() << "[present]" << state;
+}
+#endif
+
 void QmlMainWindow::createSwapchain()
 {
     Q_ASSERT(QThread::currentThread() == render_thread);
 
     if (placebo_swapchain)
         return;
+
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        QString swapchain_state;
+        placebo_swapchain = d3d11->createSwapchain(reinterpret_cast<HWND>(winId()),
+            QSize(width() * devicePixelRatio(), height() * devicePixelRatio()), &swapchain_state);
+        d3d11_color_hint = {};
+        if (!placebo_swapchain) {
+            handleD3D11Lost(QStringLiteral("The swapchain could not be created"));
+            return;
+        }
+        Settings::SetDisplayHdrSupport(D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId())));
+        {
+            QMutexLocker locker(&present_state_mutex);
+            d3d11_swapchain_state = swapchain_state;
+        }
+        updateD3D11PresentMode();
+        logPresentState();
+        return;
+    }
+#endif
 
     if (render_backend == RenderBackend::OpenGL) {
         if (!makeOpenGLContextCurrent()) {
@@ -6032,7 +6433,7 @@ void QmlMainWindow::createSwapchain()
         layer = send_id(layer, content_layer_sel);
     VkMetalSurfaceCreateInfoEXT surfaceInfo = {};
     surfaceInfo.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
-    surfaceInfo.pLayer = reinterpret_cast<const CAMetalLayer*>(layer);
+    surfaceInfo.pLayer = reinterpret_cast<CAMetalLayer*>(layer);
     err = vk_funcs.vkCreateMetalSurfaceEXT(placebo_vk_inst->instance, &surfaceInfo, nullptr, &surface);
 #elif defined(Q_OS_WIN)
     VkWin32SurfaceCreateInfoKHR surfaceInfo = {};
@@ -6071,7 +6472,7 @@ void QmlMainWindow::createSwapchain()
             if (surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
                 handleVulkanRendererFallback(
                     tr("Vulkan renderer stalled"),
-                    tr("The Vulkan surface could not recover. Chiaki-ng will relaunch with OpenGL for this run only."),
+                    tr("The Vulkan surface could not recover. VeloxPlay will relaunch with OpenGL for this run only."),
                     tr("Vulkan surface creation failed repeatedly while the window was visible. OpenGL is being used for this launch only."));
             } else {
                 swapchain_recreate_pending.storeRelease(1);
@@ -6089,8 +6490,7 @@ void QmlMainWindow::createSwapchain()
     const StreamProfile stream_profile = settings->GetStreamProfile();
     const bool vsync_enabled = settings->GetEffectiveVSyncEnabled();
     const bool mailbox_allowed = settings->GetEffectiveMailboxAllowed();
-    // Whether the surface offers HDR10, for the Balanced profile ("HDR if the display has it").
-    // Windows lists this colour space when HDR is on for the display the window is on.
+    // Whether the surface offers HDR10, for the profiles with HDR if the display has it
     int hdr10_surface = -1;
     if (vk_funcs.vkGetPhysicalDeviceSurfaceFormatsKHR) {
         uint32_t format_count = 0;
@@ -6106,12 +6506,19 @@ void QmlMainWindow::createSwapchain()
             }
         }
     }
+#if defined(Q_OS_WIN)
+    // Some drivers list it with HDR off in Windows too
+    if (hdr10_surface == 1 && D3D11Backend::displayHdr(reinterpret_cast<HWND>(winId())) == 0)
+        hdr10_surface = 0;
+#endif
     Settings::SetDisplayHdrSupport(hdr10_surface);
     // With vsync, MAILBOX shows the newest finished frame at the next refresh without
     // tearing and without making the renderer wait for a free image, so it has less
-    // latency than FIFO. Only ask for it when the surface lists it.
+    // latency than FIFO. Only ask for it when the surface lists it. FIFO_LATEST_READY also
+    // shows the newest frame, and some drivers without MAILBOX have it.
     bool present_modes_known = false;
     bool mailbox_supported = false;
+    bool latest_ready_supported = false;
     if (vsync_enabled && mailbox_allowed && vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR) {
         uint32_t mode_count = 0;
         VkResult modes_result = vk_funcs.vkGetPhysicalDeviceSurfacePresentModesKHR(placebo_vulkan->phys_device, surface, &mode_count, nullptr);
@@ -6122,11 +6529,14 @@ void QmlMainWindow::createSwapchain()
                 present_modes_known = true;
                 modes.resize(mode_count);
                 mailbox_supported = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end();
+                latest_ready_supported = vk_fifo_latest_ready
+                    && std::find(modes.begin(), modes.end(), fifo_latest_ready_mode) != modes.end();
             }
         }
     }
     const VkPresentModeKHR requested_mode = !vsync_enabled ? VK_PRESENT_MODE_IMMEDIATE_KHR
         : (mailbox_allowed && mailbox_supported) ? VK_PRESENT_MODE_MAILBOX_KHR
+        : (mailbox_allowed && latest_ready_supported) ? fifo_latest_ready_mode
         : VK_PRESENT_MODE_FIFO_KHR;
     auto presentModeName = [](VkPresentModeKHR mode) -> const char * {
         switch (mode) {
@@ -6134,6 +6544,7 @@ void QmlMainWindow::createSwapchain()
         case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
         case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
         case VK_PRESENT_MODE_FIFO_RELAXED_KHR: return "FIFO_RELAXED";
+        case fifo_latest_ready_mode: return "FIFO_LATEST_READY";
         default: return "OTHER";
         }
     };
@@ -6153,13 +6564,14 @@ void QmlMainWindow::createSwapchain()
     }
     const QString present_state = QStringLiteral(
         "backend=vulkan profile=%1 vsync=%2 mailbox_allowed=%3 requested_mode=%4 selected_mode=%5"
-        " mailbox_supported=%6 hdr10_surface=%7 swapchain_depth=%8 present_vsync_enabled=%9 created=%10")
+        " mailbox_supported=%6 latest_ready_supported=%7 hdr10_surface=%8 swapchain_depth=%9 present_vsync_enabled=%10 created=%11")
         .arg(Settings::StreamProfileName(stream_profile))
         .arg(vsync_enabled ? 1 : 0)
         .arg(mailbox_allowed ? 1 : 0)
         .arg(QLatin1String(presentModeName(requested_mode)))
         .arg(QLatin1String(presentModeName(swapchain_params.present_mode)))
         .arg(QLatin1String(present_modes_known ? (mailbox_supported ? "1" : "0") : "unknown"))
+        .arg(QLatin1String(present_modes_known ? (latest_ready_supported ? "1" : "0") : "unknown"))
         .arg(QLatin1String(hdr10_surface < 0 ? "unknown" : (hdr10_surface ? "1" : "0")))
         .arg(swapchain_depth)
         .arg(present_vsync_enabled ? 1 : 0)
@@ -6188,6 +6600,10 @@ void QmlMainWindow::destroySwapchain()
         drainDeferredSwaps();
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+        if (d3d11)
+            d3d11->destroySwapchain(&placebo_swapchain);
+#endif
         pl_swapchain_destroy(&placebo_swapchain);
     }
     if (render_backend == RenderBackend::Vulkan)
@@ -6232,6 +6648,10 @@ void QmlMainWindow::resizeSwapchain()
     QSize new_swapchain_size = window_size;
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+        if (d3d11)
+            d3d11->releaseBackBuffers();
+#endif
         pl_swapchain_resize(placebo_swapchain, &new_swapchain_size.rwidth(), &new_swapchain_size.rheight());
     }
 
@@ -6289,6 +6709,19 @@ void QmlMainWindow::resizeSwapchain()
         return;
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        if (quick_tex)
+            d3d11->destroyQuickTexture(&quick_tex);
+        quick_window->setRenderTarget(QQuickRenderTarget());
+        quick_tex = d3d11->createQuickTexture(new_swapchain_size);
+        if (!quick_tex)
+            return;
+        swapchain_size = new_swapchain_size;
+        return;
+    }
+#endif
+
     struct pl_tex_params tex_params = {
         .w = new_swapchain_size.width(),
         .h = new_swapchain_size.height(),
@@ -6338,6 +6771,7 @@ void QmlMainWindow::updateSwapchain()
         sync();
     else
         QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::sync, this), Qt::BlockingQueuedConnection);
+    redraw_requested.storeRelaxed(1);
     QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::render, this), Qt::QueuedConnection);
     const qint64 update_swapchain_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (update_swapchain_end_us >= update_swapchain_begin_us && update_swapchain_end_us - update_swapchain_begin_us >= 12000) {
@@ -6368,6 +6802,19 @@ void QmlMainWindow::sync()
         return;
     const qint64 sync_quick_render_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_need_render.storeRelaxed(quick_render->sync() ? 1 : 0);
+    QRectF drawn_area;
+    add_drawn_area(quick_window->contentItem(), drawn_area);
+    interface_area = {};
+    if (!drawn_area.isEmpty() && quick_window->width() > 0 && quick_window->height() > 0) {
+        constexpr int margin = 32; // For the shadows and smooth edges that go outside an item
+        const qreal scale_x = static_cast<qreal>(swapchain_size.width()) / quick_window->width();
+        const qreal scale_y = static_cast<qreal>(swapchain_size.height()) / quick_window->height();
+        interface_area = QRectF(drawn_area.x() * scale_x, drawn_area.y() * scale_y,
+                                drawn_area.width() * scale_x, drawn_area.height() * scale_y)
+                             .toAlignedRect()
+                             .adjusted(-margin, -margin, margin, margin)
+                         & QRect({}, swapchain_size);
+    }
     const qint64 sync_quick_render_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (sync_quick_render_end_us >= sync_quick_render_begin_us) {
         const qint64 sync_quick_render_us = sync_quick_render_end_us - sync_quick_render_begin_us;
@@ -6395,6 +6842,21 @@ void QmlMainWindow::beginFrame()
         quick_render->beginFrame();
         return;
     }
+
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        if (!quick_tex)
+            return;
+        // One device context runs everything in order, so there is nothing to wait for
+        quick_window->setRenderTarget(QQuickRenderTarget::fromD3D11Texture(
+            d3d11->quickTexture(),
+            static_cast<uint>(D3D11Backend::quickTextureFormat()),
+            swapchain_size));
+        quick_frame = true;
+        quick_render->beginFrame();
+        return;
+    }
+#endif
 
     if (!quick_tex || !quick_sem || !quick_vk_image)
         return;
@@ -6492,6 +6954,15 @@ void QmlMainWindow::endFrame()
         return;
     }
 
+#if defined(Q_OS_WIN)
+    if (render_backend == RenderBackend::D3D11) {
+        quick_frame = false;
+        quick_render->endFrame();
+        d3d11->releaseQuickTarget();
+        return;
+    }
+#endif
+
     quick_frame = false;
     const qint64 quick_end_qt_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_render->endFrame();
@@ -6513,19 +6984,33 @@ void QmlMainWindow::endFrame()
 
 void QmlMainWindow::confirmVulkanStartup()
 {
-    if (render_backend != RenderBackend::Vulkan || vulkan_startup_confirmed.fetchAndStoreRelaxed(1) != 0)
+    if (render_backend == RenderBackend::OpenGL || vulkan_startup_confirmed.fetchAndStoreRelaxed(1) != 0)
         return;
     QMetaObject::invokeMethod(this, [this]() {
         settings->SetVulkanStartupPending(false);
+        settings->SetD3D11StartupPending(false);
         settings->Sync();
     }, Qt::QueuedConnection);
 }
+
+#if defined(Q_OS_WIN)
+void QmlMainWindow::handleD3D11Lost(const QString &reason)
+{
+    const QString detail = QStringLiteral("%1 (device status 0x%2)")
+        .arg(reason).arg(static_cast<quint32>(d3d11->deviceStatus()), 8, 16, QLatin1Char('0'));
+    handleRendererLost(
+        tr("Direct3D 11 stopped working"),
+        tr("The Direct3D 11 renderer stopped working. The app will relaunch with Vulkan for this run only.\n\nReason: %1").arg(detail),
+        tr("Direct3D 11 stopped working. Vulkan is being used for this launch only. Reason: %1").arg(detail),
+        QStringLiteral("CHIAKI_FORCE_D3D11_FALLBACK"));
+}
+#endif
 
 void QmlMainWindow::handleVulkanDeviceLost(const QString &reason)
 {
     handleVulkanRendererFallback(
         tr("Vulkan device lost"),
-        tr("The Vulkan renderer stopped responding. Chiaki-ng will relaunch with OpenGL for this run only.\n\nReason: %1").arg(reason),
+        tr("The Vulkan renderer stopped responding. VeloxPlay will relaunch with OpenGL for this run only.\n\nReason: %1").arg(reason),
         tr("Vulkan device was lost. OpenGL is being used for this launch only. Reason: %1").arg(reason));
 }
 
@@ -6533,10 +7018,15 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
 {
     if (render_backend != RenderBackend::Vulkan)
         return;
+    handleRendererLost(title, message, fallback_reason, QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK"));
+}
+
+void QmlMainWindow::handleRendererLost(const QString &title, const QString &message, const QString &fallback_reason, const QString &fallback_env)
+{
     if (vulkan_device_lost.fetchAndStoreRelaxed(1) != 0)
         return;
 
-    qCCritical(chiakiGui) << "Vulkan renderer fallback:" << title << fallback_reason;
+    qCCritical(chiakiGui) << "Renderer fallback:" << title << fallback_reason;
     vulkan_deferred_swap_enabled = false;
     swapchain_recreate_pending.storeRelease(0);
     deferred_present_in_flight.storeRelease(0);
@@ -6547,7 +7037,7 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
     if (buffered_pace_thread)
         buffered_pace_thread->disarm();
 
-    QMetaObject::invokeMethod(this, [this, title, message, fallback_reason]() {
+    QMetaObject::invokeMethod(this, [this, title, message, fallback_reason, fallback_env]() {
         if (backend) {
             QMetaObject::invokeMethod(backend,
                                       "sessionError",
@@ -6561,11 +7051,11 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
         process.setProgram(QCoreApplication::applicationFilePath());
         process.setArguments(QCoreApplication::arguments().mid(1));
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK"), QStringLiteral("1"));
-        env.insert(QStringLiteral("CHIAKI_FORCE_VULKAN_FALLBACK_REASON"), fallback_reason);
+        env.insert(fallback_env, QStringLiteral("1"));
+        env.insert(fallback_env + QStringLiteral("_REASON"), fallback_reason);
         process.setProcessEnvironment(env);
         if (!process.startDetached())
-            qCCritical(chiakiGui) << "Failed to relaunch with OpenGL after Vulkan renderer failure";
+            qCCritical(chiakiGui) << "Failed to relaunch after the renderer stopped working";
 
         QTimer::singleShot(0, QGuiApplication::instance(), &QGuiApplication::quit);
     }, Qt::QueuedConnection);
@@ -6782,6 +7272,16 @@ void QmlMainWindow::render()
     if (placebo_reset_pending.fetchAndStoreRelaxed(0) != 0)
         resetPlaceboQueue();
 
+#if defined(Q_OS_WIN)
+    if (d3d11 && placebo_swapchain) {
+        // Wait for the display here, before the frame to draw is chosen below: whatever arrives
+        // during the wait is newer and takes its place
+        const qint64 wait_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        d3d11->waitForDisplay();
+        logLatencyStats("d3d11_display_wait", static_cast<qint64>(chiaki_time_now_monotonic_us()) - wait_begin_us);
+    }
+#endif
+
     if (!placebo_swapchain)
     {
         bool scheduled_pending = finalize_render();
@@ -6807,6 +7307,7 @@ void QmlMainWindow::render()
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
         break;
     case VideoPreset::HighQuality:
+    case VideoPreset::Quality:
         render_params = &pl_render_high_quality_params;
         if (render_params->deinterlace_params)
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
@@ -6855,6 +7356,10 @@ void QmlMainWindow::render()
     }
 
     struct pl_render_params params = *render_params;
+    // The colour comes at half the size of the picture. By default the filter of the whole picture enlarges
+    // it too, and the one of the high quality presets was the slowest step of all. This one looks almost the same
+    if (video_preset != VideoPreset::Custom && params.upscaler && params.upscaler->polar && !params.plane_upscaler)
+        params.plane_upscaler = &pl_filter_spline16;
     params.frame_mixer = effectiveFrameMixerConfig(&params);
     const bool content_timed = params.frame_mixer == nullptr;
     const bool mixer_active = params.frame_mixer != nullptr;
@@ -6906,6 +7411,7 @@ void QmlMainWindow::render()
     const std::remove_cv_t<std::remove_pointer_t<decltype(pl_frame_mix::timestamps)>> direct_timestamps[] = { 0 };
     summary_frame_timing = {};
     LatencySummary::SetDirectPath(bypass_frame_queue);
+    const bool redraw = redraw_requested.fetchAndStoreRelaxed(0) != 0;
     if (bypass_frame_queue) {
         AVFrame *incoming = nullptr;
         bool reset_direct_frame = false;
@@ -6917,6 +7423,16 @@ void QmlMainWindow::render()
             incoming_sample_us = direct_pending_sample_us;
             incoming_ready_us = direct_pending_ready_us;
             reset_direct_frame = direct_frame_reset.fetchAndStoreRelaxed(0) != 0;
+        }
+        if (!incoming && !reset_direct_frame && direct_frame.num_planes > 0) {
+            // With Direct3D 11 a frame that comes during the wait for the display is drawn at once, and
+            // its request arrives here later, with nothing new. Presenting the same picture again would
+            // take the refresh from the next frame, which can be just about to come.
+            if (d3d11 && !redraw && !swapchain_recreated && quick_need_render.loadRelaxed() == 0) {
+                finalize_render();
+                return;
+            }
+            LatencySummary::AddRepeated();
         }
         if (incoming && incoming_ready_us > 0) {
             summary_frame_timing.sample_us = incoming_sample_us;
@@ -6931,10 +7447,7 @@ void QmlMainWindow::render()
         if (incoming) {
             pl_unmap_avframe(placeboGpu(), &direct_frame);
             direct_frame = {};
-            pl_avframe_params avparams = {};
-            avparams.frame = incoming;
-            avparams.tex = placebo_tex.data();
-            if (!pl_map_avframe_ex(placeboGpu(), &direct_frame, &avparams)) {
+            if (!map_video_frame(placeboGpu(), &direct_frame, incoming, placebo_tex.data(), d3d11)) {
                 qCWarning(chiakiGui) << "Failed to map direct video frame";
                 pl_unmap_avframe(placeboGpu(), &direct_frame);
                 direct_frame = {};
@@ -7125,6 +7638,8 @@ void QmlMainWindow::render()
     struct pl_swapchain_frame sw_frame = {};
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
+        if (render_backend == RenderBackend::D3D11 && d3d11_color_hint.transfer != PL_COLOR_TRC_UNKNOWN)
+            pl_swapchain_colorspace_hint(placebo_swapchain, &d3d11_color_hint);
         if (!pl_swapchain_start_frame(placebo_swapchain, &sw_frame)) {
             const bool surface_renderable = isExposed() && width() > 0 && height() > 0;
             const qint64 now_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
@@ -7144,10 +7659,15 @@ void QmlMainWindow::render()
                 << "consecutive_failures=" << failures
                 << "failure_duration_us=" << failure_duration_us
                 << "surface_renderable=" << surface_renderable;
+#if defined(Q_OS_WIN)
+            if (d3d11 && surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
+                handleD3D11Lost(QStringLiteral("The swapchain failed repeatedly"));
+            } else
+#endif
             if (surface_renderable && failures >= 60 && failure_duration_us >= 3000000) {
                 handleVulkanRendererFallback(
                     tr("Vulkan renderer stalled"),
-                    tr("The Vulkan swapchain could not recover. Chiaki-ng will relaunch with OpenGL for this run only."),
+                    tr("The Vulkan swapchain could not recover. VeloxPlay will relaunch with OpenGL for this run only."),
                     tr("Vulkan swapchain failed repeatedly while the window was visible. OpenGL is being used for this launch only."));
             } else {
                 swapchain_recreate_pending.storeRelease(1);
@@ -7353,6 +7873,17 @@ void QmlMainWindow::render()
                     logLatencyStats("submit_to_swap", present_swap_begin_us - submit_us);
                 {
                     QMutexLocker locker(&placebo_swapchain_mutex);
+#if defined(Q_OS_WIN)
+                    if (d3d11) {
+                        // libplacebo always presents with vsync, so present here instead
+                        const HRESULT hr = d3d11->present();
+                        if (FAILED(hr)) {
+                            qCWarning(chiakiGui).nospace() << "[d3d11] present failed 0x" << Qt::hex << static_cast<quint32>(hr);
+                            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+                                handleD3D11Lost(QStringLiteral("The graphics device was removed or reset"));
+                        }
+                    } else
+#endif
                     pl_swapchain_swap_buffers(placebo_swapchain);
                 }
                 const qint64 swap_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
@@ -7434,6 +7965,15 @@ void QmlMainWindow::render()
     // old swapchain, so the window hung at launch. Fill in the defaults it inferred before.
     if (hint.primaries == PL_COLOR_PRIM_UNKNOWN && hint.transfer == PL_COLOR_TRC_UNKNOWN)
         pl_color_space_infer(&hint);
+    // Windows accepts an HDR picture for a display with HDR off, and then cuts off all that is brighter
+    // than white, which looks washed out. Asking for the same as with a video without HDR makes
+    // libplacebo convert it instead.
+    bool hdr_output = hdr_off.loadRelaxed() == 0;
+#if defined(Q_OS_WIN)
+    hdr_output = hdr_output && Settings::GetDisplayHdrSupport() != 0;
+#endif
+    if (!hdr_output && pl_color_transfer_is_hdr(hint.transfer))
+        hint = pl_color_space_bt709;
     struct pl_color_space target_csp = sw_frame.color_space;
     if (target_csp.hdr.max_luma <= 0.0f) {
         target_csp.hdr.max_luma = 0.0f;
@@ -7478,7 +8018,10 @@ void QmlMainWindow::render()
     }();
     {
         QMutexLocker locker(&placebo_swapchain_mutex);
-        pl_swapchain_colorspace_hint(placebo_swapchain, &hint);
+        if (render_backend == RenderBackend::D3D11)
+            d3d11_color_hint = hint; // can't change with a frame started, so it applies to the next one
+        else
+            pl_swapchain_colorspace_hint(placebo_swapchain, &hint);
     }
     const qint64 render_setup_config_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (render_setup_config_after_us >= render_setup_begin_us) {
@@ -7502,13 +8045,22 @@ void QmlMainWindow::render()
         finalize_render();
         return;
     }
-    struct pl_overlay_part overlay_part = {
-        .src = {0, 0, static_cast<float>(swapchain_size.width()), static_cast<float>(swapchain_size.height())},
-        .dst = {0, 0, static_cast<float>(swapchain_size.width()), static_cast<float>(swapchain_size.height())},
+    // Most of the time during a game the interface has little or nothing to show, and mixing it with the
+    // whole picture would only take time from the graphics card
+    const QRect interface_part = interface_area & QRect({}, swapchain_size);
+    const pl_rect2df interface_rect = {
+        static_cast<float>(interface_part.x()),
+        static_cast<float>(interface_part.y()),
+        static_cast<float>(interface_part.x() + interface_part.width()),
+        static_cast<float>(interface_part.y() + interface_part.height()),
     };
-    if (render_backend == RenderBackend::OpenGL) {
-        overlay_part.src.y0 = static_cast<float>(swapchain_size.height());
-        overlay_part.src.y1 = 0.0f;
+    struct pl_overlay_part overlay_part = {
+        .src = interface_rect,
+        .dst = interface_rect,
+    };
+    if (render_backend == RenderBackend::OpenGL) { // Upside down there
+        overlay_part.src.y0 = static_cast<float>(swapchain_size.height()) - interface_rect.y0;
+        overlay_part.src.y1 = static_cast<float>(swapchain_size.height()) - interface_rect.y1;
     }
     struct pl_color_repr overlay_repr = pl_color_repr_rgb;
     overlay_repr.alpha = PL_ALPHA_PREMULTIPLIED;
@@ -7519,8 +8071,10 @@ void QmlMainWindow::render()
         .parts = &overlay_part,
         .num_parts = 1,
     };
-    target_frame.overlays = &overlay;
-    target_frame.num_overlays = 1;
+    if (!interface_part.isEmpty()) {
+        target_frame.overlays = &overlay;
+        target_frame.num_overlays = 1;
+    }
     if(target_prim)
     {
         target_frame.color.primaries = static_cast<pl_color_primaries>(target_prim);
@@ -7663,13 +8217,19 @@ void QmlMainWindow::render()
             }
             break;
         }
+        // With half a pixel too much, as in most windows, the upscaler leaves the picture at almost
+        // the right size and libplacebo then filters all of it again
+        target_frame.crop.x0 = roundf(target_frame.crop.x0);
+        target_frame.crop.y0 = roundf(target_frame.crop.y0);
+        target_frame.crop.x1 = roundf(target_frame.crop.x1);
+        target_frame.crop.y1 = roundf(target_frame.crop.y1);
     }
     // Disable background transparency by default if the swapchain does not
     // appear to support alpha transaprency
     if (sw_frame.color_repr.alpha == PL_ALPHA_NONE)
         params.background_transparency = 0.0;
 
-    const struct pl_hook *fsrcnnx_hook = nullptr;
+    SpatialHook spatial_hook;
     if (hint_frame) {
         const float src_width = fabsf(pl_rect_w(hint_frame->crop));
         const float src_height = fabsf(pl_rect_h(hint_frame->crop));
@@ -7677,49 +8237,82 @@ void QmlMainWindow::render()
         const float dst_height = fabsf(pl_rect_h(target_frame.crop));
         if (src_width > 0.0f && src_height > 0.0f) {
             const float upscale_factor = qMin(dst_width / src_width, dst_height / src_height);
-            fsrcnnx_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
-                                               fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
+            if (velox_sr && velox_sr->Failed()) {
+                qCWarning(chiakiGui) << "[upscaler] VeloxSR failed, using FSRCNNX8";
+                velox_sr.reset();
+            }
+            if (fast_fsrcnnx_8 && fast_fsrcnnx_8->Failed()) {
+                qCWarning(chiakiGui) << "[upscaler] FSRCNNX8 failed as compute shaders, using the mpv shader";
+                fast_fsrcnnx_8.reset();
+            }
+            const SpatialHook fsrcnnx8 = { fast_fsrcnnx_8 ? fast_fsrcnnx_8->Hook() : fsrcnnx_hook_8, "FSRCNNX8", !fast_fsrcnnx_8 };
+            const SpatialHooks spatial_hooks = {
+                { fsr_hook, "FSR", true },
+                velox_sr ? SpatialHook { velox_sr->Hook(), "VeloxSR" } : fsrcnnx8,
+                fsrcnnx8,
+                { fsrcnnx_hook_16, "FSRCNNX16", true },
+                { mwsr_hook, "MWSR" },
+                { sgsr_hook, "SGSR", true },
+            };
+            spatial_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
+                                               dst_height, integrated_gpu, spatial_hooks);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook};
-    if (fsrcnnx_hook) {
-        params.hooks = active_hooks;
-        params.num_hooks = 1;
-        switch (video_preset) {
-        case VideoPreset::Balanced:
-            qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (balanced profile)";
-            break;
-        case VideoPreset::HighQualitySpatial:
-            if (fsrcnnx_hook == fsr_hook)
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
-            else
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSRCNNX x2 8-0-4-1";
-            break;
-        case VideoPreset::HighQualityAdvancedSpatial:
-            if (fsrcnnx_hook == fsr_hook)
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
-            else
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSRCNNX x2 16-0-4-1";
-            break;
-        case VideoPreset::Custom:
-            if (fsrcnnx_hook == fsr_hook) {
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSR";
-            } else {
-                switch (configured_upscaler) {
-                case PlaceboUpscaler::FSRCNNX8:
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSRCNNX x2 8-0-4-1";
-                break;
-                case PlaceboUpscaler::FSRCNNX16:
-                qCDebug(chiakiGui) << "Activating custom upscaler: FSRCNNX x2 16-0-4-1";
-                break;
-                default:
-                    break;
-                }
+    const struct pl_hook *active_hooks[3] = {};
+    params.hooks = active_hooks;
+    params.num_hooks = 0;
+    if (spatial_hook.hook && spatial_hook.scales_padding)
+        active_hooks[params.num_hooks++] = &luma_crop_hook;
+    if (spatial_hook.hook)
+        active_hooks[params.num_hooks++] = spatial_hook.hook;
+    if (hint_frame) {
+        const int sharpness_percent = sharpness.loadRelaxed();
+        set_hook_parameter(mwsr_hook, "MWSR_HDR", pl_color_space_is_hdr(&hint_frame->color) ? 1.0f : 0.0f);
+        if (spatial_hook.hook && spatial_hook.hook == fsr_hook) {
+            // It has the same sharpening pass built in
+            set_hook_parameter(fsr_hook, "fsr_strength", sharpness_percent < 0 ? 0.8706f : sharpness_percent / 100.0f);
+        } else if (velox_sr && spatial_hook.hook == velox_sr->Hook()) {
+            velox_sr->SetSharpness(qMax(0, sharpness_percent) / 100.0f);
+        } else if (sharpness_percent > 0) {
+            const struct pl_hook *rcas_hook = spatial_hook.hook && spatial_hook.hook == mwsr_hook ? rcas_rgb_hook : rcas_luma_hook;
+            if (rcas_hook) {
+                set_hook_parameter(rcas_hook, "rcas_strength", sharpness_percent / 100.0f);
+                active_hooks[params.num_hooks++] = rcas_hook;
             }
-            break;
-        default:
-            break;
         }
+        const int source_hdr = pl_color_space_is_hdr(&hint_frame->color) ? 1 : 0;
+        const int output_hdr = pl_color_space_is_hdr(&target_frame.color) ? 1 : 0;
+        if (source_hdr != shown_source_hdr.loadRelaxed() || output_hdr != shown_output_hdr.loadRelaxed()) {
+            shown_source_hdr.storeRelaxed(source_hdr);
+            shown_output_hdr.storeRelaxed(output_hdr);
+            qCInfo(chiakiGui).nospace() << "[hdr] picture=" << source_hdr << " shown=" << output_hdr
+                << " display=" << Settings::GetDisplayHdrSupport() << " off=" << hdr_off.loadRelaxed();
+        }
+        shown_source_height.storeRelaxed(qRound(fabsf(pl_rect_h(hint_frame->crop))));
+        shown_output_height.storeRelaxed(qRound(fabsf(pl_rect_h(target_frame.crop))));
+        if (active_upscaler != spatial_hook.name) {
+            active_upscaler = spatial_hook.name;
+            LatencySummary::SetUpscaler(active_upscaler);
+            qCInfo(chiakiGui).nospace() << "[upscaler] selected=" << active_upscaler
+                << " source_height=" << fabsf(pl_rect_h(hint_frame->crop))
+                << " output_height=" << fabsf(pl_rect_h(target_frame.crop))
+                << " integrated_gpu=" << (integrated_gpu ? 1 : 0)
+                << " compute_shaders=" << ((velox_sr && spatial_hook.hook == velox_sr->Hook()) || (fast_fsrcnnx_8 && spatial_hook.hook == fast_fsrcnnx_8->Hook()) ? 1 : 0)
+                << " half_floats=" << (hasHalfFloats() ? 1 : 0)
+                << " sharpness=" << sharpness_percent;
+        }
+        // The times are of an earlier frame: the graphics card reports them when it finishes
+        const qint64 now_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        gpu_passes.total_ns = 0;
+        gpu_passes.collect = summary_frame_timing.valid && now_us - gpu_passes_logged_us >= 10000000;
+        params.info_priv = &gpu_passes;
+        params.info_callback = [](void *priv, const struct pl_render_info *info) {
+            auto *passes = static_cast<GpuPasses *>(priv);
+            passes->total_ns += info->pass->last;
+            if (passes->collect)
+                passes->list += QStringLiteral(" | %1 %2").arg(info->pass->average / 1e6, 0, 'f', 2)
+                    .arg(QString::fromUtf8(info->pass->shader->description).left(70));
+        };
     }
 
     for (int i = 0; i < frame_mix.num_frames; i++) {
@@ -7769,6 +8362,21 @@ void QmlMainWindow::render()
         schedulePostSwapchainRecreateRefresh();
         return;
     }
+    if (hint_frame) {
+        LatencySummary::RecordGpu(gpu_passes.total_ns / 1000);
+        checkGpuLoad(gpu_passes.total_ns / 1000, summary_frame_timing.valid);
+        if (gpu_passes.collect) {
+            // The first time there are no measures yet
+            if (gpu_passes_logged_us)
+                qCInfo(chiakiGui).noquote() << "[gpu-passes] average ms of each step:" << gpu_passes.list;
+            gpu_passes_logged_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            gpu_passes.list.clear();
+#if defined(Q_OS_WIN)
+            if (render_backend == RenderBackend::D3D11)
+                logComposition();
+#endif
+        }
+    }
     {
         const qint64 render_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
         if (render_after_us >= render_call_begin_us) {
@@ -7797,10 +8405,7 @@ bool QmlMainWindow::handleShortcut(QKeyEvent *event)
     if (event->modifiers() == Qt::NoModifier) {
         switch (event->key()) {
         case Qt::Key_F11:
-            if (windowState() != Qt::WindowFullScreen)
-                fullscreenTime();
-            else
-                normalTime();
+            toggleFullscreen();
             return true;
         default:
             break;
@@ -7855,25 +8460,55 @@ bool QmlMainWindow::event(QEvent *event)
         if (static_cast<QMouseEvent*>(event)->source() != Qt::MouseEventNotSynthesized)
             return true;
         if (session && !grab_input) {
-            if (event->type() == QEvent::MouseMove)
-                session->HandleMouseMoveEvent(static_cast<QMouseEvent*>(event), width(), height());
-            else if (event->type() == QEvent::MouseButtonPress)
-                session->HandleMousePressEvent(static_cast<QMouseEvent*>(event));
-            else if (event->type() == QEvent::MouseButtonRelease)
-                session->HandleMouseReleaseEvent(static_cast<QMouseEvent*>(event));
+            auto *mouse_event = static_cast<QMouseEvent*>(event);
+            if (event->type() == QEvent::MouseMove) {
+                // A move with a button down is a gesture on the touchpad of the console
+                if (pointer_pressed_area || mouse_event->buttons() == Qt::NoButton) {
+                    notePointerMove(mouse_event->globalPosition().toPoint());
+                    if (pointer_active)
+                        QGuiApplication::sendEvent(quick_window, event);
+                }
+                if (!pointer_pressed_area)
+                    session->HandleMouseMoveEvent(mouse_event, width(), height());
+            } else if (event->type() == QEvent::MouseButtonPress) {
+                if (pointer_pressed_area || inPointerArea(mouse_event->position())) {
+                    pointer_pressed_area = true;
+                    QGuiApplication::sendEvent(quick_window, event);
+                    return true;
+                }
+                setPointerActive(false);
+                session->HandleMousePressEvent(mouse_event);
+            } else if (pointer_pressed_area) {
+                // First, because the button may hide all of them, open the menu or end the session
+                pointer_pressed_area = mouse_event->buttons() != Qt::NoButton;
+                pointer_last_move.start();
+                QGuiApplication::sendEvent(quick_window, event);
+            } else {
+                session->HandleMouseReleaseEvent(mouse_event);
+            }
             return true;
         }
+        // Without a session, the screens that connect have the same buttons
+        if (!session && event->type() == QEvent::MouseMove)
+            notePointerMove(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
         QGuiApplication::sendEvent(quick_window, event);
         break;
     case QEvent::MouseButtonDblClick:
         if(!settings->GetFullscreenDoubleClickEnabled())
             break;
-        if (session && !grab_input) {
-            if (windowState() != Qt::WindowFullScreen)
-                fullscreenTime();
-            else
-                normalTime();
-        }
+        if (session && !grab_input && !pointer_pressed_area)
+            toggleFullscreen();
+        break;
+    case QEvent::Wheel:
+        // During a stream it is only of use over the buttons at the sides of the picture
+        if (session && !grab_input && !inPointerArea(static_cast<QWheelEvent*>(event)->position()))
+            break;
+        pointer_last_move.start();
+        QGuiApplication::sendEvent(quick_window, event);
+        return true;
+    case QEvent::Leave:
+        if (pointer_active && !pointer_pressed_area)
+            setPointerActive(false);
         break;
     case QEvent::KeyPress:
         if (handleShortcut(static_cast<QKeyEvent*>(event)))

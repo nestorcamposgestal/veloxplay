@@ -15,6 +15,7 @@
 #include <QFutureWatcher>
 #include <QFuture>
 #include <QAtomicInteger>
+#include <QElapsedTimer>
 #ifdef CHIAKI_HAVE_WEBENGINE
 #include <QQuickWebEngineProfile>
 #include <QWebEngineUrlRequestInterceptor>
@@ -109,6 +110,7 @@ public:
         ConnectFailed,
         ConnectFailedStart,
         ConnectFailedConsoleUnreachable,
+        Retrying,
     };
     Q_ENUM(PsnConnectState);
     QmlBackend(Settings *settings, QmlMainWindow *window);
@@ -161,6 +163,7 @@ public:
     void startSession(bool emit_session_changed = true);
 
     void checkPsnConnection(const ChiakiErrorCode &err);
+    void retryPsnConnection();
 
     void checkNickname(QString nickname);
 
@@ -171,7 +174,7 @@ public:
     void setIsAppActive();
 
     void profileChanged();
-    bool prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer);
+    bool prepareFrameForPresentation(ChiakiFfmpegFrame &frame);
     void prepareStartupPresentation(bool present_warmup);
     void applyStartupWindowSizing();
 
@@ -197,7 +200,7 @@ public:
     Q_INVOKABLE void stopAutoConnect();
     Q_INVOKABLE void setConsolePin(int index, QString console_pin);
     Q_INVOKABLE QString openPsnLink();
-    Q_INVOKABLE QString openPlaceboOptionsLink();
+    Q_INVOKABLE void openPlaceboOptionsLink();
     Q_INVOKABLE void initPsnAuth(const QUrl &url, const QJSValue &callback);
     Q_INVOKABLE void psnCancel(bool stop_thread);
     Q_INVOKABLE void refreshPsnToken();
@@ -282,6 +285,8 @@ private:
     void updateStreamShortcut();
     QString getExecutable();
     void teardownSession();
+    bool canRetryPsnConnection() const;
+    void schedulePsnRetry();
 
     Settings *settings = {};
     QmlSettings *settings_qml = {};
@@ -293,6 +298,13 @@ private:
     QTimer *wakeup_start_timer = {};
     QTimer *wakeup_resend_timer = {};
     int psn_reconnect_tries = 0;
+    // A console that was in rest mode often fails the first connection over the internet
+    QTimer *psn_retry_timer = {};
+    QElapsedTimer psn_connect_elapsed;
+    int psn_connect_tries = 0;
+    bool psn_retrying = false;
+    bool session_was_connected = false;
+    bool session_stop_requested = false;
     QThread psn_connection_thread;
     PsnConnectState psn_connect_state;
     DiscoveryManager discovery_manager;

@@ -23,10 +23,11 @@ enum Stage
 	StageRender,
 	StagePresent,
 	StageTotal,
+	StageGpu,
 	StageCount
 };
 
-const char *const stage_names[StageCount] = { "decode", "queue", "render", "present", "total" };
+const char *const stage_names[StageCount] = { "decode", "queue", "render", "present", "total", "gpu" };
 
 // 10 s at 240 fps is 2400 frames; anything past this in one window is counted but not sampled
 constexpr uint32_t kCapacity = 4096;
@@ -38,6 +39,7 @@ struct Bank
 	std::atomic<uint32_t> samples[StageCount][kCapacity];
 	std::atomic<int64_t> lost;
 	std::atomic<int64_t> replaced;
+	std::atomic<int64_t> repeated;
 };
 
 // Two banks: the video threads write into the active one while the reporter reads the other.
@@ -46,6 +48,13 @@ Bank banks[2];
 std::atomic<int> active_bank(0);
 std::atomic<bool> recording(false);
 std::atomic<int> direct_path(-1);
+std::atomic<const char *> upscaler("none");
+
+// Running sums for TakeLive()
+std::atomic<uint64_t> live_sum[StageCount];
+std::atomic<uint32_t> live_count[StageCount];
+// When it was called last; it is only called from the interface
+std::chrono::steady_clock::time_point live_start;
 
 std::mutex control_mutex;
 std::condition_variable control_cond;
@@ -61,12 +70,15 @@ void resetBank(Bank &bank)
 		bank.count[stage].store(0, std::memory_order_relaxed);
 	bank.lost.store(0, std::memory_order_relaxed);
 	bank.replaced.store(0, std::memory_order_relaxed);
+	bank.repeated.store(0, std::memory_order_relaxed);
 }
 
 void record(Stage stage, uint64_t us)
 {
 	if(!recording.load(std::memory_order_relaxed))
 		return;
+	live_sum[stage].fetch_add(us, std::memory_order_relaxed);
+	live_count[stage].fetch_add(1, std::memory_order_relaxed);
 	Bank &bank = banks[active_bank.load(std::memory_order_acquire)];
 	const uint32_t index = bank.count[stage].fetch_add(1, std::memory_order_relaxed);
 	if(index < kCapacity)
@@ -132,7 +144,8 @@ void report(ChiakiLog *log, Bank &bank, double window_s, bool final_window)
 			stage_names[stage], static_cast<double>(sum) / n / 1000.0,
 			stage_names[stage], values[p95_index] / 1000.0);
 	}
-	append(" lost=%lld replaced=%lld", static_cast<long long>(lost), static_cast<long long>(replaced));
+	append(" upscaler=%s lost=%lld replaced=%lld repeated=%lld", upscaler.load(std::memory_order_relaxed), static_cast<long long>(lost),
+		static_cast<long long>(replaced), static_cast<long long>(bank.repeated.load(std::memory_order_relaxed)));
 	if(capped)
 		append("%s", " capped=1");
 
@@ -227,6 +240,36 @@ void RecordPresented(const FrameTiming &timing, uint64_t present_complete_us)
 		record(StageTotal, present_complete_us - timing.sample_us);
 }
 
+void RecordGpu(uint64_t gpu_us)
+{
+	if(gpu_us > 0)
+		record(StageGpu, gpu_us);
+}
+
+void SetUpscaler(const char *name)
+{
+	upscaler.store(name, std::memory_order_relaxed);
+}
+
+Live TakeLive()
+{
+	auto take = [](Stage stage) {
+		const uint32_t count = live_count[stage].exchange(0, std::memory_order_relaxed);
+		const uint64_t sum = live_sum[stage].exchange(0, std::memory_order_relaxed);
+		return count ? static_cast<double>(sum) / count / 1000.0 : 0.0;
+	};
+	const auto now = std::chrono::steady_clock::now();
+	const double elapsed_s = std::chrono::duration<double>(now - live_start).count();
+	live_start = now;
+	Live live;
+	if(elapsed_s > 0)
+		live.fps = live_count[StageTotal].load(std::memory_order_relaxed) / elapsed_s;
+	live.total_ms = take(StageTotal);
+	live.gpu_ms = take(StageGpu);
+	live.upscaler = upscaler.load(std::memory_order_relaxed);
+	return live;
+}
+
 void AddLost(int frames)
 {
 	if(frames <= 0 || !recording.load(std::memory_order_relaxed))
@@ -239,6 +282,12 @@ void AddReplaced(int frames)
 	if(frames <= 0 || !recording.load(std::memory_order_relaxed))
 		return;
 	banks[active_bank.load(std::memory_order_acquire)].replaced.fetch_add(frames, std::memory_order_relaxed);
+}
+
+void AddRepeated()
+{
+	if(recording.load(std::memory_order_relaxed))
+		banks[active_bank.load(std::memory_order_acquire)].repeated.fetch_add(1, std::memory_order_relaxed);
 }
 
 void SetDirectPath(bool direct)

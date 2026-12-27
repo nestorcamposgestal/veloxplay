@@ -7,6 +7,7 @@
 #include <QUrl>
 #include <QKeySequence>
 #include <QCoreApplication>
+#include <QJsonDocument>
 
 #include <atomic>
 
@@ -194,6 +195,12 @@ static const QMap<StreamProfile, QString> stream_profile_values = {
 	{ StreamProfile::Balanced, "balanced" },
 	{ StreamProfile::Quality, "quality" },
 	{ StreamProfile::Custom, "custom" }
+};
+
+static const QMap<HdrMode, QString> hdr_mode_values = {
+	{ HdrMode::Automatic, "automatic" },
+	{ HdrMode::On, "on" },
+	{ HdrMode::Off, "off" }
 };
 
 // Settings from before stream profiles: whoever already changed vsync, the render preset or
@@ -617,6 +624,24 @@ void Settings::SetBitrateRemotePS5(unsigned int bitrate)
 	settings.setValue("settings/bitrate_remote_ps5", bitrate);
 }
 
+void Settings::SetBitrate(const QString &connection, unsigned int bitrate)
+{
+	settings.setValue("settings/bitrate_" + connection, bitrate);
+}
+
+QJsonObject Settings::GetBitrateAdvice() const
+{
+	return QJsonDocument::fromJson(settings.value("settings/bitrate_advice").toString().toUtf8()).object();
+}
+
+void Settings::SetBitrateAdvice(const QJsonObject &notes)
+{
+	if(notes.isEmpty())
+		settings.remove("settings/bitrate_advice");
+	else
+		settings.setValue("settings/bitrate_advice", QString::fromUtf8(QJsonDocument(notes).toJson(QJsonDocument::Compact)));
+}
+
 static const QMap<ChiakiCodec, QString> codecs = {
 	{ CHIAKI_CODEC_H264, "h264" },
 	{ CHIAKI_CODEC_H265, "h265" },
@@ -681,19 +706,44 @@ bool Settings::GetEffectiveMailboxAllowed() const
 	return GetStreamProfile() != StreamProfile::Quality;
 }
 
+HdrMode Settings::GetHdrMode() const
+{
+	auto v = settings.value("settings/hdr_mode", hdr_mode_values[HdrMode::Automatic]).toString();
+	return hdr_mode_values.key(v, HdrMode::Automatic);
+}
+
+void Settings::SetHdrMode(HdrMode mode)
+{
+	settings.setValue("settings/hdr_mode", hdr_mode_values[mode]);
+}
+
+QString Settings::HdrModeName(HdrMode mode)
+{
+	return hdr_mode_values.value(mode, QStringLiteral("unknown"));
+}
+
 ChiakiCodec Settings::ApplyStreamProfileToCodec(ChiakiCodec codec) const
 {
 	if(codec == CHIAKI_CODEC_H264)
 		return codec;
+	switch(GetHdrMode())
+	{
+		case HdrMode::On:
+			return clampCodecForBackend(GetRenderBackend(), CHIAKI_CODEC_H265_HDR);
+		case HdrMode::Off:
+			return CHIAKI_CODEC_H265;
+		case HdrMode::Automatic:
+			break;
+	}
 	switch(GetStreamProfile())
 	{
 		case StreamProfile::Competitive:
 			return CHIAKI_CODEC_H265;
 		case StreamProfile::Balanced:
+		case StreamProfile::Quality:
+			// On a display without HDR the picture would have to be converted back, which gains nothing
 			return clampCodecForBackend(GetRenderBackend(),
 				GetDisplayHdrSupport() == 1 ? CHIAKI_CODEC_H265_HDR : CHIAKI_CODEC_H265);
-		case StreamProfile::Quality:
-			return clampCodecForBackend(GetRenderBackend(), CHIAKI_CODEC_H265_HDR);
 		case StreamProfile::Custom:
 			break;
 	}
@@ -793,6 +843,7 @@ void Settings::SetPlaceboPreset(PlaceboPreset preset)
 static const QMap<RenderBackend, QString> render_backend_values = {
 	{ RenderBackend::Vulkan, "vulkan" },
 	{ RenderBackend::OpenGL, "opengl" },
+	{ RenderBackend::D3D11, "d3d11" },
 };
 
 static const RenderBackend render_backend_default = RenderBackend::Vulkan;
@@ -1184,6 +1235,19 @@ void Settings::SetPsnAccountId(QString account_id)
 	settings.setValue("settings/psn_account_id", account_id);
 }
 
+ChiakiConnectVideoProfile Settings::GetVideoProfile(const QString &connection)
+{
+	if(connection == "local_ps4")
+		return GetVideoProfileLocalPS4();
+	if(connection == "remote_ps4")
+		return GetVideoProfileRemotePS4();
+	if(connection == "local_ps5")
+		return GetVideoProfileLocalPS5();
+	if(connection == "remote_ps5")
+		return GetVideoProfileRemotePS5();
+	return {};
+}
+
 ChiakiConnectVideoProfile Settings::GetVideoProfileLocalPS4()
 {
 	ChiakiConnectVideoProfile profile = {};
@@ -1321,6 +1385,10 @@ static const QMap<PlaceboUpscaler, QString> placebo_upscaler_values = {
 	{ PlaceboUpscaler::FSR, "fsr" },
 	{ PlaceboUpscaler::FSRCNNX8, "fsrcnnx_x2_8_0_4_1" },
 	{ PlaceboUpscaler::FSRCNNX16, "fsrcnnx_x2_16_0_4_1" },
+	{ PlaceboUpscaler::MWSR, "mwsr" },
+	{ PlaceboUpscaler::SGSR, "sgsr" },
+	{ PlaceboUpscaler::Automatic, "automatic" },
+	{ PlaceboUpscaler::VeloxSR, "veloxsr" },
 };
 
 static const PlaceboUpscaler placebo_upscaler_default = PlaceboUpscaler::EwaLanczosSharp;

@@ -32,8 +32,11 @@
 #include "controllermanager.h"
 #include "settings.h"
 #include "wifistreaming.h"
+#include "powermode.h"
+#include "bitrateadvice.h"
 
 #include <QObject>
+#include <atomic>
 #include <memory>
 #include <QImage>
 #include <QMouseEvent>
@@ -88,6 +91,7 @@ class SdeckHapticsWorker;
 		QByteArray morning;
 		QString initial_login_pin;
 		ChiakiConnectVideoProfile video_profile;
+		QString bitrate_connection; // whose bitrate it is, see Settings::GetVideoProfile
 		double packet_loss_max;
 		unsigned int audio_buffer_size;
 		int audio_volume;
@@ -155,6 +159,8 @@ struct MicBuf
 	uint32_t current_byte;
 };
 
+class RenderTest;
+
 class StreamSession : public QObject
 {
 	friend class StreamSessionPrivate;
@@ -165,12 +171,14 @@ class StreamSession : public QObject
 	Q_PROPERTY(double measuredBitrate READ GetMeasuredBitrate NOTIFY MeasuredBitrateChanged)
 	Q_PROPERTY(double averagePacketLoss READ GetAveragePacketLoss NOTIFY AveragePacketLossChanged)
 	Q_PROPERTY(bool muted READ GetMuted WRITE SetMuted NOTIFY MutedChanged)
+	Q_PROPERTY(bool soundOff READ GetSoundOff WRITE SetSoundOff NOTIFY SoundOffChanged)
 	Q_PROPERTY(bool cantDisplay READ GetCantDisplay NOTIFY CantDisplayChanged)
 	Q_PROPERTY(int framesLost READ GetFramesLost NOTIFY FramesLostChanged)
 
 	private:
 		SessionLog log;
 		ChiakiSession session;
+		RenderTest *render_test = nullptr; // Only with CHIAKI_ENABLE_RENDER_TEST
 		ChiakiOpusDecoder opus_decoder;
 		ChiakiOpusEncoder opus_encoder;
 		bool connected;
@@ -186,6 +194,7 @@ class StreamSession : public QObject
 		int input_block;
 		QString host;
 		int audio_volume;
+		std::atomic<bool> sound_off{false};
 		double measured_bitrate = 0;
 		double average_packet_loss = 0;
 		int32_t frames_lost = 0;
@@ -251,6 +260,10 @@ class StreamSession : public QObject
 		bool start_mic_unmuted;
 		bool session_started;
 		std::unique_ptr<WifiStreamingMode> wifi_streaming;
+		std::unique_ptr<PowerModeLog> power_mode_log;
+		std::unique_ptr<BitrateAdvice> bitrate_advice;
+		int bitrate_advice_ticks = 0;
+		unsigned int requested_bitrate = 0;
 
 		ChiakiFfmpegDecoder *ffmpeg_decoder;
 		void TriggerFfmpegFrameAvailable();
@@ -357,13 +370,29 @@ class StreamSession : public QObject
 		void GoHome();
 		QString GetHost() { return host; }
 		bool GetConnected() { return connected; }
+		/// Before the session is deleted, leaves the suggestion for the next one in the settings
+		void FinishBitrateAdvice();
 		double GetMeasuredBitrate()	{ return measured_bitrate; }
 		double GetAveragePacketLoss()	{ return average_packet_loss; }
 		quint64 DecoderFlushGeneration() const { return decoder_flush_generation.loadRelaxed(); }
 		int GetFramesLost()		{ return frames_lost; }
+		/// Round trip to the console, measured once while connecting. 0 before that.
+		double GetNetworkRttMs() const	{ return session.rtt_us / 1000.0; }
 		bool GetMuted()	{ return muted; }
 		void SetMuted(bool enable)	{ if (enable != muted) ToggleMute(); }
 		void SetAudioVolume(int volume) { audio_volume = volume; }
+		/// Silences this session only: the volume in the settings stays as it is
+		bool GetSoundOff() const	{ return sound_off; }
+		void SetSoundOff(bool off);
+		/// Buttons of the controller that the interface can hold down
+		enum class ConsoleButton {
+			Options = CHIAKI_CONTROLLER_BUTTON_OPTIONS,
+			Share = CHIAKI_CONTROLLER_BUTTON_SHARE,
+			Touchpad = CHIAKI_CONTROLLER_BUTTON_TOUCHPAD,
+			Home = CHIAKI_CONTROLLER_BUTTON_PS
+		};
+		Q_ENUM(ConsoleButton)
+		Q_INVOKABLE void HoldButton(ConsoleButton button, bool down);
 		bool GetCantDisplay()	{ return cant_display; }
 		ChiakiErrorCode ConnectPsnConnection(QString duid, bool ps5);
 		void CancelPsnConnection(bool stop_thread);
@@ -406,6 +435,7 @@ class StreamSession : public QObject
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
 		void MutedChanged();
+		void SoundOffChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();
 

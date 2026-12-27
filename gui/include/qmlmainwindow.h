@@ -2,6 +2,9 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "fsrcnnx.h"
+#include "veloxsr.h"
+#include "gpuload.h"
 #include "latencysummary.h"
 
 #include <QMutex>
@@ -11,6 +14,7 @@
 #include <QLoggingCategory>
 #include <deque>
 #include <atomic>
+#include <memory>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -53,6 +57,7 @@ class StatsOverlayWidget;
 class BufferedPlaybackPacerThread;
 class DeferredPresentPacerThread;
 class DeferredSwapThread;
+class D3D11Backend;
 
 class QmlMainWindow : public QWindow
 {
@@ -68,6 +73,8 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
+    // The mouse moved a moment ago over the picture of a stream: the buttons at its sides are shown
+    Q_PROPERTY(bool pointerActive READ pointerActive NOTIFY pointerActiveChanged)
 
 public:
     enum class UpdateRequestReason {
@@ -100,9 +107,11 @@ public:
         HighQualitySpatial,
         HighQualityAdvancedSpatial,
         Custom,
-        // Only set by the Balanced stream profile: default render params plus FSR when upscaling.
+        // Only set by the Balanced stream profile: default render params plus the automatic upscaler.
         // Never stored as the render preset setting.
-        Balanced
+        Balanced,
+        // Only set by the Quality stream profile: high quality render params plus VeloxSR
+        Quality
     };
     Q_ENUM(VideoPreset);
 
@@ -141,6 +150,11 @@ public:
 
     void fullscreenTime();
     void normalTime();
+    Q_INVOKABLE void toggleFullscreen();
+
+    bool pointerActive() const { return pointer_active; }
+    // Where the buttons over the picture are: the mouse is theirs there, and the console's elsewhere
+    Q_INVOKABLE void setPointerAreas(QObject *owner, const QVariantList &areas);
 
     bool isStreamWindowAdjustable() { return is_stream_window_adjustable; }
     void setStreamWindowAdjustable(bool adjustable) { is_stream_window_adjustable = adjustable; }
@@ -169,6 +183,11 @@ public slots:
     void updateVSync();
     // Apply the stream profile setting: render preset now, vsync with a new swapchain
     void applyStreamProfile();
+    void updateSharpness();
+    void updateHdrMode();
+    // Figures for the menu, since the last call: latency (of the app), gpu and network in ms
+    // (0 if unknown), upscaler, sourceHeight and outputHeight
+    Q_INVOKABLE QVariantMap liveStats();
     // Repeat the last swapchain settings, for the session log (it starts after the first swapchain)
     void logPresentState();
     void updateVulkanDeferredSwap();
@@ -176,6 +195,11 @@ public slots:
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
 
     AVBufferRef *vulkanHwDeviceCtx();
+    // Device context for D3D11VA on the renderer's own device; null with another renderer
+    AVBufferRef *d3d11HwDeviceCtx();
+    // Whether the renderer can use this hardware frame without copying it to system memory
+    bool canRenderHwFrame(const AVFrame *frame) const;
+    D3D11Backend *d3d11Backend() const { return d3d11; }
 
 signals:
     void hasVideoChanged();
@@ -190,6 +214,7 @@ signals:
     void pendingFrameAgeChanged();
     void loadingTransitionCompleteChanged();
     void statsOverlayActiveChanged();
+    void pointerActiveChanged();
 
 private:
     friend class BufferedPlaybackPacerThread;
@@ -210,6 +235,10 @@ private:
     void scheduleBufferedUpdate(UpdateRequestReason reason);
     void updateStatsOverlayGeometry();
     bool statsOverlayActive() const { return stats_overlay_visible; }
+    void setPointerActive(bool active);
+    void notePointerMove(const QPoint &position);
+    void pointerIdle();
+    bool inPointerArea(const QPointF &position) const;
     void armQuickNeedSync(const char *reason);
     void scheduleRenderIfBacklog(UpdateRequestReason reason = UpdateRequestReason::PendingFrame);
     void handleBufferedPlaybackWake(qint64 timer_fire_us);
@@ -217,6 +246,7 @@ private:
     bool throttleFramePresentation(double interval_s);
     void handleDeferredPresentWake(qint64 timer_fire_us);
     VideoPreset streamProfileVideoPreset() const;
+    void checkGpuLoad(uint64_t gpu_us, bool new_picture);
     bool enqueueDeferredSwap(qint64 submit_begin_us,
                              int queue_depth_at_submit,
                              int depth_limit,
@@ -235,11 +265,18 @@ private:
                                  const LatencySummary::FrameTiming &summary_timing);
     void drainDeferredSwaps();
     void setStreamMaxFPS(unsigned int max_fps);
+#if defined(Q_OS_WIN)
+    void updateD3D11PresentMode();
+    void logComposition();
+    void handleD3D11Lost(const QString &reason);
+#endif
     void createSwapchain();
     void destroySwapchain();
     void resizeSwapchain();
     void updateSwapchain();
     void drainRenderThread();
+    void loadComputeUpscalers();
+    bool hasHalfFloats() const;
     void sync();
     void beginFrame();
     void endFrame();
@@ -248,6 +285,7 @@ private:
     void confirmVulkanStartup();
     void handleVulkanDeviceLost(const QString &reason);
     void handleVulkanRendererFallback(const QString &title, const QString &message, const QString &fallback_reason);
+    void handleRendererLost(const QString &title, const QString &message, const QString &fallback_reason, const QString &fallback_env);
     void applyPendingFrame();
     void queuePendingFrameRelease();
     bool applyPendingFrameIfQueueHasCapacity();
@@ -276,6 +314,10 @@ private:
     void snapshotPendingFrame();
     bool handleShortcut(QKeyEvent *event);
     bool event(QEvent *event) override;
+    bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
+    void updateDisplayHdr();
+    // Whether a change of the interface can wait for the next picture of the video
+    bool drawInterfaceWithVideo();
     QObject *focusObject() const override;
     void updateQueueDepthAverage(int depth);
     void updatePendingFrameAge(double age);
@@ -319,6 +361,8 @@ private:
     bool was_maximized = false;
     bool amd_card = false;
     bool nvidia_card = false;
+    bool integrated_gpu = false;
+    bool vk_fifo_latest_ready = false;
     bool direct_stream = false;
     std::atomic<qint64> queue_pts_origin_cached_us = -1;
     uint64_t next_frame_target_us = 0;
@@ -331,6 +375,15 @@ private:
     bool keep_video = false;
     RenderBackend render_backend = RenderBackend::Vulkan;
     int grab_input = 0;
+    bool pointer_active = false;
+    bool pointer_pressed_area = false; // The button of the mouse went down on one of the areas
+    bool pointer_rest_known = false;
+    QPoint pointer_rest; // Where the mouse was when the buttons over the picture were hidden
+    QList<QRectF> pointer_areas;
+    QPointer<QObject> pointer_areas_owner;
+    QTimer *interface_wait_timer = nullptr;
+    QElapsedTimer pointer_last_move;
+    QTimer *pointer_idle_timer = nullptr;
     int dropped_frames = 0;
     bool is_window_adjustable = false;
     bool is_stream_window_adjustable = false;
@@ -357,6 +410,10 @@ private:
     pl_vk_inst placebo_vk_inst = {};
     pl_vulkan placebo_vulkan = {};
     pl_opengl placebo_opengl = {};
+    D3D11Backend *d3d11 = nullptr; // Windows only
+    pl_color_space d3d11_color_hint = {};
+    QString d3d11_swapchain_state; // guarded by present_state_mutex
+    QString logged_composition; // render thread only
     pl_swapchain placebo_swapchain = {};
     pl_renderer placebo_renderer = {};
     pl_queue placebo_queue = {};
@@ -448,6 +505,7 @@ private:
     bool quick_frame = false;
     QAtomicInteger<int> quick_need_sync = 0;
     QAtomicInteger<int> quick_need_render = 0;
+    QRect interface_area; // Where the interface has something to show, in pixels. Render thread only
     qint64 quick_begin_wait_last_us = 0;
     int quick_render_skip_next = 0;
     QAtomicInteger<int> update_pending = 0;
@@ -480,7 +538,38 @@ private:
     pl_options renderparams_opts = {};
     bool renderparams_changed = false;
     const struct pl_hook *fsr_hook = nullptr;
+    const struct pl_hook *mwsr_hook = nullptr;
+    const struct pl_hook *sgsr_hook = nullptr;
+    // Sharpening of the luma plane, and of the RGB picture after MWSR
+    const struct pl_hook *rcas_luma_hook = nullptr;
+    const struct pl_hook *rcas_rgb_hook = nullptr;
+    QAtomicInteger<int> sharpness{-1};
+    QAtomicInteger<int> hdr_off{0}; // The user turned HDR off
+    // For the statistics: whether the picture that arrives and the one on the display have HDR
+    QAtomicInteger<int> shown_source_hdr{0};
+    QAtomicInteger<int> shown_output_hdr{0};
+    const char *active_upscaler = nullptr;
+    QAtomicInteger<int> shown_source_height{0};
+    QAtomicInteger<int> shown_output_height{0};
+    // Time that the graphics card spent on a frame, and on each step of it when it is time to log them
+    struct GpuPasses
+    {
+        uint64_t total_ns = 0;
+        bool collect = false;
+        QString list;
+    } gpu_passes;
+    qint64 gpu_passes_logged_us = 0;
+    // Whether the graphics card keeps up. Only the render thread uses gpu_load
+    GpuLoad gpu_load;
+    QAtomicInteger<int> gpu_load_reset{0};
+    // Something other than a new frame of the video has to be drawn
+    QAtomicInteger<int> redraw_requested{0};
+    QAtomicInteger<int> gpu_too_much{0};
+    QAtomicInteger<quint32> frames_arrived{0};
+    std::unique_ptr<VeloxSr> velox_sr; // Null if the card can't run it
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
+    // The same upscaler, much faster. The one above is for the cards that can't run it.
+    std::unique_ptr<Fsrcnnx> fast_fsrcnnx_8;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 
     struct {

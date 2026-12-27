@@ -165,257 +165,74 @@ DialogView {
     }
 
     Item {
+        Image {
+            anchors {
+                left: parent.left
+                leftMargin: 16
+                verticalCenter: bar.verticalCenter
+            }
+            width: 28
+            height: 28
+            sourceSize: Qt.size(width, height)
+            source: "qrc:/icons/l1.svg"
+            opacity: bar.currentIndex > 0 ? 1.0 : 0.3
+        }
+
+        Image {
+            anchors {
+                right: parent.right
+                rightMargin: 16
+                verticalCenter: bar.verticalCenter
+            }
+            width: 28
+            height: 28
+            sourceSize: Qt.size(width, height)
+            source: "qrc:/icons/r1.svg"
+            opacity: bar.currentIndex < bar.count - 1 ? 1.0 : 0.3
+        }
+
         TabBar {
             id: bar
             anchors {
                 top: parent.top
                 left: parent.left
                 right: parent.right
-                topMargin: 5
+                topMargin: 10
+                leftMargin: 56
+                rightMargin: 56
             }
-            TabButton {
-                id: general
-                text: qsTr("General")
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        left: general.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 1
-                }
+            spacing: 6
+            background: Item {}
+            contentItem: ListView {
+                model: bar.contentModel
+                currentIndex: bar.currentIndex
+                spacing: bar.spacing
+                orientation: ListView.Horizontal
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 0
             }
 
-            TabButton {
-                id: video
-                text: qsTr("Video")
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: video.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 0
-                }
-                Image {
-                    anchors {
-                        left: video.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 2
-                }
-            }
+            Repeater {
+                model: [qsTr("General"), qsTr("Video"), qsTr("Stream"), qsTr("Audio/Wifi"), qsTr("Consoles"), qsTr("Keys"), qsTr("Controllers"), qsTr("Remote"), qsTr("Config")]
 
-            TabButton {
-                id: stream
-                text: qsTr("Stream")
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: stream.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
+                TabButton {
+                    id: tabButton
+                    required property string modelData
+                    text: modelData
+                    focusPolicy: Qt.NoFocus
+                    padding: 10
+                    contentItem: Text {
+                        text: tabButton.text
+                        color: tabButton.checked ? root.theme.text : root.theme.textDim
+                        font.pixelSize: 18
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
                     }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 1
-                }
-                Image {
-                    anchors {
-                        left: stream.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
+                    background: Rectangle {
+                        radius: height / 2
+                        color: tabButton.checked ? root.theme.accent : (tabButton.hovered ? root.theme.surfaceFocused : root.theme.surface)
                     }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 3
-                }
-            }
-
-            TabButton {
-                text: qsTr("Audio/Wifi")
-                id: audio
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: audio.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 2
-                }
-                Image {
-                    anchors {
-                        left: audio.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 4
-                }
-            }
-
-            TabButton {
-                text: qsTr("Consoles")
-                id: consoles
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: consoles.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 3
-                }
-                Image {
-                    anchors {
-                        left: consoles.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 5
-                }
-            }
-
-            TabButton {
-                text: qsTr("Keys")
-                id: keys
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: keys.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 4
-                }
-                Image {
-                    anchors {
-                        left: keys.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 6
-                }
-            }
-
-            TabButton {
-                text: qsTr("Controllers")
-                id: controllers
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: controllers.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 5
-                }
-                Image {
-                    anchors {
-                        left: controllers.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 7
-                }
-            }
-
-            TabButton {
-                text: qsTr("Remote")
-                id: remote
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        right: remote.left
-                        verticalCenter: parent.verticalCenter
-                        rightMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 6
-                }
-                Image {
-                    anchors {
-                        left: remote.right
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/l1.svg"
-                    visible: bar.currentIndex == 8
-                }
-            }
-
-            TabButton {
-                text: qsTr("Config")
-                id: config
-                focusPolicy: Qt.NoFocus
-                Image {
-                    anchors {
-                        left: config.left
-                        verticalCenter: parent.verticalCenter
-                        leftMargin: -15
-                    }
-                    width: 28
-                    height: 28
-                    sourceSize: Qt.size(width, height)
-                    source: "qrc:/icons/r1.svg"
-                    visible: bar.currentIndex == 7
                 }
             }
         }
@@ -907,12 +724,26 @@ DialogView {
 
                     Label {
                         Layout.alignment: Qt.AlignRight
+                        text: qsTr("Buttons when Moving the Mouse during Stream")
+                    }
+                    C.CheckBox {
+                        checked: Chiaki.settings.streamButtons
+                        onToggled: Chiaki.settings.streamButtons = !Chiaki.settings.streamButtons
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Checked)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
                         text: qsTr("Stream Profile:")
                     }
 
                     C.ComboBox {
                         Layout.preferredWidth: 520
-                        model: [qsTr("Competitive (no vsync, minimal filters, SDR)"), qsTr("Balanced (vsync without queue, FSR, HDR if the display has it)"), qsTr("Quality (FIFO vsync, FSRCNNX, deband, HDR)"), qsTr("Custom (the settings below)")]
+                        model: [qsTr("Competitive (no vsync, minimal filters, no HDR)"), qsTr("Balanced (vsync, light upscaler)"), qsTr("Quality (vsync, VeloxSR upscaler, deband)"), qsTr("Custom (the settings below)")]
                         currentIndex: Chiaki.settings.streamProfile
                         onActivated: (index) => {
                             let vsyncFor = (profile) => profile === 0 ? false : (profile === 3 ? Chiaki.settings.vSyncEnabled : true);
@@ -927,6 +758,44 @@ DialogView {
                     Label {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("(Balanced)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("HDR:")
+                    }
+
+                    C.ComboBox {
+                        Layout.preferredWidth: 520
+                        enabled: Chiaki.window.runtimeRendererBackend !== 1
+                        model: [qsTr("Automatic (only if the display has it on)"), qsTr("On"), qsTr("Off")]
+                        currentIndex: Chiaki.settings.hdrMode
+                        onActivated: (index) => Chiaki.settings.hdrMode = index
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Automatic)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Sharpness:")
+                    }
+
+                    C.Slider {
+                        Layout.preferredWidth: 520
+                        from: -5
+                        to: 100
+                        stepSize: 5
+                        snapMode: Slider.SnapAlways
+                        value: Chiaki.settings.sharpness < 0 ? -5 : Chiaki.settings.sharpness
+                        onMoved: Chiaki.settings.sharpness = value < 0 ? -1 : value
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: Chiaki.settings.sharpness < 0 ? qsTr("Automatic") : qsTr("%1 % (Automatic)").arg(Chiaki.settings.sharpness)
                     }
 
                     Label {
@@ -1028,12 +897,14 @@ DialogView {
 
                     C.ComboBox {
                         Layout.preferredWidth: 400
-                        model: [qsTr("Vulkan"), qsTr("OpenGL")]
-                        currentIndex: Chiaki.settings.rendererBackend
+                        // Values of RenderBackend, in the order they are listed
+                        readonly property var backends: Qt.platform.os === "windows" ? [0, 2, 1] : [0, 1]
+                        model: backends.map(backend => [qsTr("Vulkan"), qsTr("OpenGL"), qsTr("Direct3D 11")][backend])
+                        currentIndex: backends.indexOf(Chiaki.settings.rendererBackend)
                         onActivated: (index) => {
-                            if (index === Chiaki.settings.rendererBackend)
+                            if (backends[index] === Chiaki.settings.rendererBackend)
                                 return;
-                            Chiaki.settings.rendererBackend = index;
+                            Chiaki.settings.rendererBackend = backends[index];
                             if (Chiaki.settings.restartApplication())
                                 Qt.quit();
                         }
@@ -1071,7 +942,7 @@ DialogView {
                     C.Button {
                         id: customRendererSettings
                         text: qsTr("Open")
-                        onClicked: root.showPlaceboSettingsDialog()
+                        onClicked: root.showOptionsDialog("renderer")
                         Material.roundedScale: Material.SmallScale
                         visible: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                     }
@@ -1086,7 +957,7 @@ DialogView {
                     C.Button {
                         id: displaySettings
                         text: qsTr("Open")
-                        onClicked: root.showDisplaySettingsDialog()
+                        onClicked: root.showOptionsDialog("display")
                         Material.roundedScale: Material.SmallScale
                         lastInFocusChain: true
                     }
@@ -1379,7 +1250,7 @@ DialogView {
                         value: Chiaki.settings.bitrateLocalPS4 / 1000 ? (Chiaki.settings.bitrateLocalPS4 / 1000) : bitrate
                         onMoved: Chiaki.settings.bitrateLocalPS4 = value * 1000;
                         KeyNavigation.up: fpsLocalPS4
-                        KeyNavigation.down: bitrateLocalPS4
+                        KeyNavigation.down: bitrateSuggestion
                         KeyNavigation.priority: KeyNavigation.BeforeItem
                         Label {
                             anchors {
@@ -1411,9 +1282,8 @@ DialogView {
                         value: Chiaki.settings.bitrateRemotePS4 / 1000 ? (Chiaki.settings.bitrateRemotePS4 / 1000) : bitrate
                         onMoved: Chiaki.settings.bitrateRemotePS4 = value * 1000;
                         KeyNavigation.up: fpsRemotePS4
-                        KeyNavigation.down: bitrateRemotePS4
+                        KeyNavigation.down: bitrateSuggestion
                         KeyNavigation.priority: KeyNavigation.BeforeItem
-                        lastInFocusChain: true
 
                         Label {
                             anchors {
@@ -1445,7 +1315,7 @@ DialogView {
                         value: Chiaki.settings.bitrateLocalPS5 / 1000 ? (Chiaki.settings.bitrateLocalPS5 / 1000) : bitrate
                         onMoved: Chiaki.settings.bitrateLocalPS5 = value * 1000;
                         KeyNavigation.up: fpsLocalPS5
-                        KeyNavigation.down: codecLocalPS5
+                        KeyNavigation.down: bitrateSuggestion
                         KeyNavigation.priority: KeyNavigation.BeforeItem
 
                         Label {
@@ -1478,9 +1348,8 @@ DialogView {
                         value: Chiaki.settings.bitrateRemotePS5 / 1000 ? (Chiaki.settings.bitrateRemotePS5 / 1000) : bitrate
                         onMoved: Chiaki.settings.bitrateRemotePS5 = value * 1000;
                         KeyNavigation.up: fpsRemotePS5
-                        KeyNavigation.down: codecRemotePS5
+                        KeyNavigation.down: bitrateSuggestion
                         KeyNavigation.priority: KeyNavigation.BeforeItem
-                        lastInFocusChain: true
 
                         Label {
                             anchors {
@@ -1490,6 +1359,23 @@ DialogView {
                             }
                             text: (parent.value) + qsTr(" Mbps") + qsTr(" (%1 Mbps)").arg(parent.bitrate.toFixed(0))
                         }
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Bitrate Suggestion:")
+                    }
+
+                    C.CheckBox {
+                        id: bitrateSuggestion
+                        Layout.columnSpan: 2
+                        text: qsTr("After a game, tells you if another bitrate suits your connection better (Unchecked)")
+                        checked: Chiaki.settings.bitrateSuggestionEnabled
+                        onClicked: Chiaki.settings.bitrateSuggestionEnabled = checked
+                        lastInFocusChain: selectedConsole == SettingsDialog.Console.PS4
+                        KeyNavigation.up: selectedConsole == SettingsDialog.Console.PS4 ? bitrateLocalPS4 : bitrateLocalPS5
+                        KeyNavigation.down: selectedConsole == SettingsDialog.Console.PS4 ? null : codecLocalPS5
+                        KeyNavigation.priority: KeyNavigation.BeforeItem
                     }
 
                     Label {
@@ -1513,7 +1399,7 @@ DialogView {
                             } else
                                 popup.open();
                         }
-                        KeyNavigation.up: bitrateLocalPS5
+                        KeyNavigation.up: bitrateSuggestion
                         KeyNavigation.right: codecRemotePS5
                         KeyNavigation.down: codecLocalPS5
                         KeyNavigation.priority: {
@@ -1540,7 +1426,7 @@ DialogView {
                                 } else
                                     popup.open();
                             }
-                            KeyNavigation.up: bitrateRemotePS5
+                            KeyNavigation.up: bitrateSuggestion
                             KeyNavigation.left: codecLocalPS5
                             KeyNavigation.priority: {
                                 if(!popup.visible)
@@ -3098,7 +2984,7 @@ DialogView {
 
                     C.Button {
                         id: aboutButton
-                        text: qsTr("About %1-ng").arg(Qt.application.name)
+                        text: qsTr("About VeloxPlay")
                         onClicked: aboutDialog.open()
                         Material.roundedScale: Material.SmallScale
                     }
@@ -3159,7 +3045,7 @@ DialogView {
             parent: Overlay.overlay
             x: Math.round((root.width - width) / 2)
             y: Math.round((root.height - height) / 2)
-            title: qsTr("About %1-ng").arg(Qt.application.name)
+            title: qsTr("About VeloxPlay")
             modal: true
             standardButtons: Dialog.Ok
             Material.roundedScale: Material.MediumScale
@@ -3175,15 +3061,15 @@ DialogView {
                     Layout.preferredWidth: 200
                     fillMode: Image.PreserveAspectFit
                     verticalAlignment: Image.AlignTop
-                    source: "qrc:icons/chiaking-logo.svg"
+                    source: "qrc:/icons/veloxplay.svg"
                 }
 
                 Label {
                     Layout.preferredWidth: 400
                     verticalAlignment: Text.AlignTop
                     wrapMode: Text.Wrap
-                    text: "<h1>chiaki-ng</h1> by Street Pea, version %1
-                        <h2>Fork of Chiaki</h2> by Florian Markl at version 2.1.1
+                    text: "<h1>VeloxPlay</h1> version %1
+                        <h2>Based on chiaki-ng</h2> by Street Pea, a fork of Chiaki by Florian Markl at version 2.1.1
 
                         <p>This program is free software: you can redistribute it and/or modify
                         it under the terms of the GNU Affero General Public License version 3

@@ -103,6 +103,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *de
 			goto error_codec_context;
 		}
 		decoder->codec_context->hw_device_ctx = av_buffer_ref(decoder->hw_device_ctx);
+		// The D3D11VA pool has a fixed size. With the renderer's own device the renderer keeps
+		// decoded frames (pending, on screen and queued) instead of copying them, so add those.
+		if(hw_device_ctx && type == AV_HWDEVICE_TYPE_D3D11VA)
+			decoder->codec_context->extra_hw_frames = 8;
 		CHIAKI_LOGI(log, "Using hardware decoder \"%s\" with pix_fmt=%s", hw_decoder_name, av_get_pix_fmt_name(decoder->hw_pix_fmt));
 	}
 

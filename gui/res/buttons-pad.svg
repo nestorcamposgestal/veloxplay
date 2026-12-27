@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- The four buttons at the right of a controller, by their place. The app draws the disc and
+     cuts out of it the group named as the button: a big dot at its place, small ones at the rest. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <circle id="circle" cx="256" cy="256" r="250" fill="#ffffff"/>
+  <g id="cross">
+    <circle cx="256" cy="378" r="78"/><circle cx="256" cy="134" r="34"/><circle cx="134" cy="256" r="34"/><circle cx="378" cy="256" r="34"/>
+  </g>
+  <g id="moon">
+    <circle cx="378" cy="256" r="78"/><circle cx="256" cy="134" r="34"/><circle cx="134" cy="256" r="34"/><circle cx="256" cy="378" r="34"/>
+  </g>
+  <g id="box">
+    <circle cx="134" cy="256" r="78"/><circle cx="256" cy="134" r="34"/><circle cx="378" cy="256" r="34"/><circle cx="256" cy="378" r="34"/>
+  </g>
+  <g id="pyramid">
+    <circle cx="256" cy="134" r="78"/><circle cx="134" cy="256" r="34"/><circle cx="378" cy="256" r="34"/><circle cx="256" cy="378" r="34"/>
+  </g>
+</svg>

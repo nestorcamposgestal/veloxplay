@@ -474,9 +474,17 @@ static void *session_thread_func(void *arg)
 		info.target = session->connect_info.ps5 ? CHIAKI_TARGET_PS5_1 : CHIAKI_TARGET_PS4_10;
 		chiaki_regist_start(&regist, session->log, &info, regist_cb, session);
 		chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, 10000, session_check_state_pred_regist, session);
+		const bool stopped = session->should_stop && session->quit_reason == CHIAKI_QUIT_REASON_NONE;
+		// Finishing the registration needs the mutex, so holding it here while waiting for that would hang
+		chiaki_mutex_unlock(&session->state_mutex);
 		chiaki_regist_stop(&regist);
 		chiaki_regist_fini(&regist);
-		CHECK_STOP(quit);
+		chiaki_mutex_lock(&session->state_mutex);
+		if(stopped)
+			session->quit_reason = CHIAKI_QUIT_REASON_STOPPED;
+		// A failed registration also asks to stop, and has already set the reason
+		if(session->should_stop)
+			QUIT(quit);
 	}
 	if(session->auto_regist)
 	{
@@ -573,6 +581,7 @@ static void *session_thread_func(void *arg)
 		{
 			CHIAKI_LOGE(session->log, "!! Failed to create offer msg for data connection");
 			CHECK_STOP(quit_ctrl);
+			QUIT(quit_ctrl);
 		}
 		CHIAKI_LOGI(session->log, "Punching hole for data connection");
 		ChiakiEvent event_start = { 0 };

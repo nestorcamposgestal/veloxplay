@@ -11,6 +11,7 @@
 #include "audioreceiver.h"
 #include "videoreceiver.h"
 #include "congestioncontrol.h"
+#include "connectionstats.h"
 
 #include <stdbool.h>
 
@@ -39,6 +40,7 @@ typedef struct chiaki_stream_connection_t
 	size_t streaminfo_early_buf_size;
 
 	ChiakiPacketStats packet_stats;
+	ChiakiConnectionStats connection_stats;
 	ChiakiAudioReceiver *audio_receiver;
 	ChiakiVideoReceiver *video_receiver;
 	ChiakiAudioReceiver *haptics_receiver;

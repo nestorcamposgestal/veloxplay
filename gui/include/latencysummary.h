@@ -17,7 +17,12 @@
  *  present swapchain acquire wait + submit + swap until the present call returns
  *  total   packet handed to the decoder -> present call returned
  *
- * plus the frames lost before decoding and the frames replaced before they were shown.
+ * and, apart from those because it overlaps them:
+ *
+ *  gpu     time the graphics card spent on the video frame (scaling, colour, sharpening)
+ *
+ * plus the upscaler in use, the frames lost before decoding, the frames replaced before they were shown
+ * and the times that the last frame was drawn again without a new one, for the interface.
  *
  * Recording is lock-free (relaxed atomics into fixed arrays), so the video threads never wait
  * on it; the percentiles are computed on the reporter's own thread.
@@ -47,11 +52,30 @@ namespace LatencySummary
 	/// Frame presented: queue, render, present and total times.
 	void RecordPresented(const FrameTiming &timing, uint64_t present_complete_us);
 
+	/// Time the graphics card spent on one video frame, if it reports it.
+	void RecordGpu(uint64_t gpu_us);
+
+	/// Name of the upscaler in use, or "none". It must be a string literal.
+	void SetUpscaler(const char *name);
+
 	/// Frames lost before decoding (network / decoder), as reported by the decoder.
 	void AddLost(int frames);
 
 	/// Frames decoded but replaced by a newer one before they were rendered.
 	void AddReplaced(int frames);
+
+	/// A frame was drawn again without a new one.
+	void AddRepeated();
+
+	/// Averages since the last call, for the menu and the statistics. 0 if there were no frames.
+	struct Live
+	{
+		double fps = 0.0;
+		double total_ms = 0.0;
+		double gpu_ms = 0.0;
+		const char *upscaler = "none";
+	};
+	Live TakeLive();
 
 	/// Whether frames go straight to the renderer (direct) or through the libplacebo queue.
 	void SetDirectPath(bool direct);

@@ -56,10 +56,23 @@ set(SOURCE_FILES
 	src/systemdinhibit.cpp
 	include/threadpriority.h
 	include/latencysummary.h
+	include/gpuload.h
+	include/computesteps.h
+	include/fsrcnnx.h
+	include/veloxsr.h
+	include/lumacrop.h
 	src/threadpriority.cpp
 	src/latencysummary.cpp
+	src/computesteps.cpp
+	src/fsrcnnx.cpp
+	src/veloxsr.cpp
+	src/lumacrop.cpp
 	include/wifistreaming.h
 	src/wifistreaming.cpp
+	include/powermode.h
+	src/powermode.cpp
+	include/bitrateadvice.h
+	src/bitrateadvice.cpp
 	)
 set(RESOURCE_FILES "")
 
@@ -89,9 +102,15 @@ if(APPLE)
 	)
 elseif(WIN32)
 	list(APPEND SOURCE_FILES
+		include/d3d11backend.h
+		src/d3d11backend.cpp
 		include/windowsWakeSleep.h
 		src/windowsWakeSleep.cpp
 	)
+endif()
+
+if(CHIAKI_ENABLE_RENDER_TEST)
+	list(APPEND SOURCE_FILES include/rendertest.h src/rendertest.cpp)
 endif()
 
 add_executable(chiaki WIN32
@@ -105,6 +124,10 @@ target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec F
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 
 target_link_libraries(chiaki chiaki-lib)
+if(CHIAKI_ENABLE_RENDER_TEST)
+	target_link_libraries(chiaki FFMPEG::avformat)
+	target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_RENDER_TEST)
+endif()
 if(CHIAKI_ENABLE_CLI)
 	add_definitions(-DCHIAKI_ENABLE_CLI)
 	target_link_libraries(chiaki chiaki-cli-lib)
@@ -148,7 +171,7 @@ if(APPLE)
 	target_link_libraries(chiaki "-framework AVFoundation" "-framework IOKit")
 endif()
 if(WIN32)
-	target_link_libraries(chiaki avrt wlanapi iphlpapi ws2_32)
+	target_link_libraries(chiaki avrt wlanapi iphlpapi ws2_32 d3d11 dxgi dxguid)
 endif()
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")

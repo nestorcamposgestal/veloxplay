@@ -9,20 +9,18 @@ Item {
     id: root
     property list<Item> restoreFocusItems
     property bool initialAsk: false
-    readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
-    property bool useSeparateStreamSettingsWindows: false
+    property bool bitrateAsked: false
     Material.theme: Material.Dark
-    Material.accent: "#00a7ff"
+    Material.accent: theme.accent
 
+    readonly property Theme theme: Theme {}
+    // Size of a pixel of a 1280x720 window, for the views that fill the window
+    readonly property real unit: Math.max(0.7, Math.min(width / 1280, height / 720))
+
+    // Picture of a button by its place in the group of four: cross is the bottom one, moon the
+    // right one, box the left one and pyramid the top one
     function controllerButton(name) {
-        let type = "deck";
-        for (let i = 0; i < Chiaki.controllers.length; ++i) {
-            if (Chiaki.controllers[i].playStation) {
-                type = "ps";
-                break;
-            }
-        }
-        return "image://svg/button-%1#%2".arg(type).arg(name);
+        return "image://svg/button-pad#" + name;
     }
     function grabInput(item) {
         Chiaki.window.grabInput();
@@ -45,94 +43,11 @@ Item {
             showRegistDialog(host, ps5);
     }
 
-    function openDisplaySettings() {
-        useSeparateStreamSettingsWindows = preferSeparateStreamSettingsWindows;
-        const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
-        if(loader.status == Loader.Ready)
-        {
-            if(placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
-                closeDialog();
-            displaySettingsRect.opacity = 0.8;
-            grabInput(loader);
-            if (!loader.item.restoreFocusItem) {
-                let item = loader.item.mainItem.nextItemInFocusChain();
-                if (item)
-                    item.forceActiveFocus(Qt.TabFocusReason);
-            } else {
-                loader.item.restoreFocusItem.forceActiveFocus(Qt.TabFocusReason);
-                loader.item.restoreFocusItem = null;
-            }
-        }
-    }
-    function openPlaceboSettings() {
-        if (!displaySettingsRect.opacity && !placeboSettingsRect.opacity && !colorMappingSettingsRect.opacity)
-            useSeparateStreamSettingsWindows = preferSeparateStreamSettingsWindows;
-        const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
-        if(loader.status == Loader.Ready)
-        {
-            if(placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
-                closeDialog();
-            placeboSettingsRect.opacity = 0.8;
-            grabInput(loader);
-            if (!loader.item.restoreFocusItem) {
-                let item = loader.item.mainItem.nextItemInFocusChain();
-                if (item)
-                    item.forceActiveFocus(Qt.TabFocusReason);
-            } else {
-                loader.item.restoreFocusItem.forceActiveFocus(Qt.TabFocusReason);
-                loader.item.restoreFocusItem = null;
-            }
-        }
-    }
-
     function closeDialog() {
-       if(displaySettingsRect.opacity) {
-        displaySettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        releaseInput();
-        useSeparateStreamSettingsWindows = false;
-       }
-       else if(placeboSettingsRect.opacity) {
-        placeboSettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        releaseInput();
-        useSeparateStreamSettingsWindows = false;
-       }
-       else if(colorMappingSettingsRect.opacity) {
-        releaseInput();
-        colorMappingSettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        root.openPlaceboSettings();
-       }
-       else
         stack.pop();
     }
 
     function showMainView() {
-        if(displaySettingsRect.opacity) {
-            displaySettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
-        else if(placeboSettingsRect.opacity) {
-            placeboSettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
-        else if(colorMappingSettingsRect.opacity) {
-            colorMappingSettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
         if (stack.depth > 1)
             stack.pop(stack.get(0));
         else
@@ -160,6 +75,27 @@ Item {
         confirmDialog.open();
     }
 
+    // What the last game showed about the connection. Asked on the start screen, never during a game
+    function askBitrate() {
+        const suggestion = Chiaki.settings.bitrateSuggestion;
+        if (bitrateAsked || !suggestion.to || confirmDialog.visible || infoDialog.visible || remindDialog.visible)
+            return;
+        bitrateAsked = true;
+        const from = suggestion.from / 1000;
+        const to = suggestion.to / 1000;
+        const minutes = Math.floor(suggestion.seconds / 60);
+        const reason = to > from
+            ? qsTr("Your connection seems able to take more than the %1 Mbps in use:\n%2 minutes of play with hardly any loss.").arg(from).arg(minutes)
+            : qsTr("Your connection can't keep up with the %1 Mbps in use:\nparts of the picture were lost during %2 % of the game.").arg(from).arg(Math.round(suggestion.badPercent));
+        const effect = to > from
+            ? qsTr("More detail, but each frame may take up to %1 ms longer to arrive.").arg(suggestion.addedMs.toFixed(1))
+            : qsTr("A little less detail, but fewer cuts.");
+        showConfirmDialog(qsTr("Bitrate Suggestion"),
+            reason + "\n\n" + qsTr("Use %1 Mbps from the next connection?").arg(to) + "\n" + effect
+                + "\n\n" + qsTr("(Note: You can change it, or turn off these suggestions, in the Stream section of the settings.)"),
+            () => Chiaki.settings.answerBitrateSuggestion(true), () => Chiaki.settings.answerBitrateSuggestion(false));
+    }
+
     function showInfoDialog(title, text) {
         infoDialog.title = title;
         infoDialog.text = text;
@@ -168,8 +104,9 @@ Item {
     }
 
     function showRendererFallbackDialog(reason) {
-        showInfoDialog(qsTr("Renderer Fallback"),
-                       qsTr("Vulkan renderer is unavailable and chiaki-ng switched to OpenGL.\n\nReason: %1").arg(reason));
+        showInfoDialog(qsTr("Renderer Fallback"), Chiaki.window.runtimeRendererBackend === 1
+                       ? qsTr("Vulkan renderer is unavailable and VeloxPlay switched to OpenGL.\n\nReason: %1").arg(reason)
+                       : reason);
     }
 
     function showRemindDialog(title, text, remotePlay, callback) {
@@ -190,36 +127,9 @@ Item {
         stack.push(settingsDialogComponent);
     }
 
-    function showDisplaySettingsDialog() {
-        stack.push(displaySettingsDialogComponent);
-    }
-
-    function showPlaceboSettingsDialog() {
-        stack.push(placeboSettingsDialogComponent);
-    }
-
-    function showPlaceboColorMappingDialog() {
-        if(placeboSettingsRect.opacity)
-        {
-            root.closeDialog();
-            useSeparateStreamSettingsWindows = preferSeparateStreamSettingsWindows;
-            const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
-            if(loader.status == Loader.Ready)
-            {
-                grabInput(loader);
-                colorMappingSettingsRect.opacity = 0.8;
-                if (!loader.item.restoreFocusItem) {
-                    let item = loader.item.mainItem.nextItemInFocusChain();
-                    if (item)
-                        item.forceActiveFocus(Qt.TabFocusReason);
-                } else {
-                    loader.item.restoreFocusItem.forceActiveFocus(Qt.TabFocusReason);
-                    loader.item.restoreFocusItem = null;
-                }
-            }
-        }
-        else
-            stack.push(placeboColorMappingDialogComponent);
+    // display, renderer or colorMapping
+    function showOptionsDialog(page) {
+        stack.push(optionsDialogComponent, {page: page});
     }
 
     function showProfileDialog() {
@@ -261,6 +171,8 @@ Item {
         initialItem: mainViewComponent
         font.pixelSize: 20
 
+        // Not an OpacityAnimator: it only ends when the interface is drawn, so a stream that
+        // starts meanwhile would leave its view, menu included, transparent
         replaceEnter: Transition {
             PropertyAnimation {
                 property: "opacity"
@@ -280,141 +192,6 @@ Item {
         }
     }
 
-    Rectangle {
-        id: placeboSettingsRect
-        opacity: 0.0
-        visible: opacity && !useSeparateStreamSettingsWindows
-        height: 650
-        width: 1200
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        color: Material.background
-        Loader {
-            anchors.fill: parent
-            id: placeboSettingsLoader
-            sourceComponent: placeboSettingsDialogComponent
-        }
-    }
-    Rectangle {
-        id: displaySettingsRect
-        opacity: 0.0
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        height: 500
-        width: 1200
-        visible: opacity && !useSeparateStreamSettingsWindows
-        color: Material.background
-        Loader {
-            anchors.fill: parent
-            id: displaySettingsLoader
-            sourceComponent: displaySettingsDialogComponent
-        }
-    }
-    Rectangle {
-        id: colorMappingSettingsRect
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        opacity: 0.0
-        height: 600
-        width: 1200
-        visible: opacity && !useSeparateStreamSettingsWindows
-        color: Material.background
-        Loader {
-            anchors.fill: parent
-            id: colorMappingSettingsLoader
-            sourceComponent: placeboColorMappingDialogComponent
-        }
-    }
-
-    Window {
-        id: separateDisplaySettingsWindow
-        visible: useSeparateStreamSettingsWindows && displaySettingsRect.opacity > 0.0
-        transientParent: Chiaki.window
-        flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
-        modality: Qt.NonModal
-        x: Math.round(root.mapToGlobal(0, 0).x)
-        y: Math.round(root.mapToGlobal(0, 0).y)
-        width: Math.round(root.width)
-        height: separateDisplaySettingsLoader.item ? Math.min(Math.round(root.height), Math.round(separateDisplaySettingsLoader.item.gridHeight + 140)) : 500
-        onVisibleChanged: if (visible) requestActivate()
-
-        Shortcut {
-            sequence: "Ctrl+O"
-            onActivated: root.closeDialog()
-        }
-
-        Shortcut {
-            sequence: StandardKey.Cancel
-            onActivated: root.closeDialog()
-        }
-
-        Loader {
-            anchors.fill: parent
-            id: separateDisplaySettingsLoader
-            sourceComponent: displaySettingsDialogComponent
-        }
-    }
-
-    Window {
-        id: separatePlaceboSettingsWindow
-        visible: useSeparateStreamSettingsWindows && placeboSettingsRect.opacity > 0.0
-        transientParent: Chiaki.window
-        flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
-        modality: Qt.NonModal
-        x: Math.round(root.mapToGlobal(0, 0).x)
-        y: Math.round(root.mapToGlobal(0, 0).y)
-        width: Math.round(root.width)
-        height: Math.min(Math.round(root.height), 650)
-        onVisibleChanged: if (visible) requestActivate()
-
-        Shortcut {
-            sequence: "Ctrl+O"
-            onActivated: root.closeDialog()
-        }
-
-        Shortcut {
-            sequence: StandardKey.Cancel
-            onActivated: root.closeDialog()
-        }
-
-        Loader {
-            anchors.fill: parent
-            id: separatePlaceboSettingsLoader
-            sourceComponent: placeboSettingsDialogComponent
-        }
-    }
-
-    Window {
-        id: separateColorMappingSettingsWindow
-        visible: useSeparateStreamSettingsWindows && colorMappingSettingsRect.opacity > 0.0
-        transientParent: Chiaki.window
-        flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
-        modality: Qt.NonModal
-        x: Math.round(root.mapToGlobal(0, 0).x)
-        y: Math.round(root.mapToGlobal(0, 0).y)
-        width: Math.round(root.width)
-        height: Math.min(Math.round(root.height), 600)
-        onVisibleChanged: if (visible) requestActivate()
-
-        Shortcut {
-            sequence: "Ctrl+O"
-            onActivated: root.closeDialog()
-        }
-
-        Shortcut {
-            sequence: StandardKey.Cancel
-            onActivated: root.closeDialog()
-        }
-
-        Loader {
-            anchors.fill: parent
-            id: separateColorMappingSettingsLoader
-            sourceComponent: placeboColorMappingDialogComponent
-        }
-    }
     Rectangle {
         anchors {
             bottom: parent.bottom
@@ -450,7 +227,7 @@ Item {
 
         Timer {
             id: errorHideTimer
-            interval: 2000
+            interval: 4000
         }
     }
 
@@ -462,6 +239,7 @@ Item {
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
         modal: true
+        Material.background: root.theme.surfaceFocused
         Material.roundedScale: Material.MediumScale
         onOpened: infoDialogLabel.forceActiveFocus(Qt.TabFocusReason)
         onClosed: {
@@ -517,6 +295,11 @@ Item {
 
     RemindDialog {
         id: remindDialog
+    }
+
+    Connections {
+        target: Chiaki.settings
+        function onBitrateSuggestionChanged() { root.bitrateAsked = false }
     }
 
     Connections {
@@ -593,18 +376,8 @@ Item {
     }
 
     Component {
-        id: displaySettingsDialogComponent
-        DisplaySettingsDialog { }
-    }
-
-    Component {
-        id: placeboSettingsDialogComponent
-        PlaceboSettingsDialog { }
-    }
-
-    Component {
-        id: placeboColorMappingDialogComponent
-        PlaceboColorMappingDialog { }
+        id: optionsDialogComponent
+        OptionsDialog { }
     }
 
     Component {

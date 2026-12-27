@@ -3,6 +3,9 @@
 #include <streamsession.h>
 #include <threadpriority.h>
 #include <latencysummary.h>
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+#include "rendertest.h"
+#endif
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -286,12 +289,10 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	log_sanitize = settings->GetLogSanitize();
 	audio_volume = settings->GetAudioVolume();
 	log_file = CreateLogFilename();
-	// local connection
-	if(duid.isEmpty() && isLocalAddress(host))
-		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileLocalPS5(): settings->GetVideoProfileLocalPS4();
-	// remote connection
-	else
-		video_profile = chiaki_target_is_ps5(target) ? settings->GetVideoProfileRemotePS5(): settings->GetVideoProfileRemotePS4();
+	bitrate_connection = QStringLiteral("%1_%2").arg(
+		duid.isEmpty() && isLocalAddress(host) ? QStringLiteral("local") : QStringLiteral("remote"),
+		chiaki_target_is_ps5(target) ? QStringLiteral("ps5") : QStringLiteral("ps4"));
+	video_profile = settings->GetVideoProfile(bitrate_connection);
 	stream_profile = settings->GetStreamProfile();
 	profile_requested_codec = video_profile.codec;
 	display_hdr_support = Settings::GetDisplayHdrSupport();
@@ -476,9 +477,16 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	host = connect_info.host;
 	if(connect_info.wifi_streaming_mode && connect_info.settings)
 		wifi_streaming = std::make_unique<WifiStreamingMode>(connect_info.settings, log.GetChiakiLog());
+	power_mode_log = std::make_unique<PowerModeLog>(log.GetChiakiLog());
 
-	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
+	requested_bitrate = connect_info.video_profile.bitrate;
+	if(connect_info.settings && connect_info.settings->GetBitrateSuggestionEnabled())
+		bitrate_advice = std::make_unique<BitrateAdvice>(connect_info.settings, connect_info.bitrate_connection,
+			connect_info.video_profile, log.GetChiakiLog());
+
+	CHIAKI_LOGI(GetChiakiLog(), "[profile] profile=%s hdr=%s codec=%s requested_codec=%s display_hdr10=%s vsync=%d mailbox_allowed=%d",
 		Settings::StreamProfileName(connect_info.stream_profile).toUtf8().constData(),
+		connect_info.settings ? Settings::HdrModeName(connect_info.settings->GetHdrMode()).toUtf8().constData() : "unknown",
 		chiaki_codec_name(connect_info.video_profile.codec),
 		chiaki_codec_name(connect_info.profile_requested_codec),
 		connect_info.display_hdr_support < 0 ? "unknown" : (connect_info.display_hdr_support ? "1" : "0"),
@@ -571,6 +579,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	err = chiaki_session_init(&session, &chiaki_connect_info, GetChiakiLog());
 	if(err != CHIAKI_ERR_SUCCESS)
 		throw ChiakiException("Chiaki Session Init failed: " + QString::fromLocal8Bit(chiaki_error_string(err)));
+	session.stream_connection.connection_stats.enabled = bitrate_advice != nullptr;
 	ChiakiCtrlDisplaySink display_sink;
 	display_sink.user = this;
 	display_sink.cantdisplay_cb = CantDisplayCb;
@@ -726,9 +735,23 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 			}
 			pending_frames_lost = total;
 		}
+		// Once a second
+		if(bitrate_advice && ++bitrate_advice_ticks == 5)
+		{
+			bitrate_advice_ticks = 0;
+			bitrate_advice->Update(&session.stream_connection.connection_stats);
+		}
 	});
 
 	StartAudioOutDrainThread();
+}
+
+void StreamSession::FinishBitrateAdvice()
+{
+	const std::unique_ptr<BitrateAdvice> advice = std::move(bitrate_advice);
+	// A console that can't send the resolution asked for gets another one, with its own bitrate
+	if(advice && session.connect_info.video_profile.bitrate == requested_bitrate)
+		advice->Finish(&session.stream_connection.connection_stats, ffmpeg_decoder && ffmpeg_decoder->hw_device_ctx);
 }
 
 StreamSession::~StreamSession()
@@ -756,11 +779,16 @@ StreamSession::~StreamSession()
 	LatencySummary::Stop();
 	if(wifi_streaming)
 		wifi_streaming->Restore();
+	if(power_mode_log)
+		power_mode_log->Stop();
 
 	// Prepare log for shutdown BEFORE joining session threads
 	// This prevents crashes from log callbacks during shutdown
 	log.PrepareShutdown();
 
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	delete render_test;
+#endif
 	if(session_started)
 	{
 		// Quitting the app while streaming (Cmd-Q, for one) deletes the session without Stop()
@@ -851,6 +879,18 @@ void StreamSession::Start()
 	if(wifi_streaming)
 		wifi_streaming->Apply(host);
 	LatencySummary::Start(GetChiakiLog());
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	if(!RenderTest::videoFile().isEmpty())
+	{
+		render_test = new RenderTest(chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder,
+			&session.stream_connection.connection_stats, this);
+		connect(render_test, &QThread::finished, this, &StreamSession::Stop);
+		render_test->start();
+		connected = true;
+		emit ConnectedChanged();
+		return;
+	}
+#endif
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -862,6 +902,18 @@ void StreamSession::Start()
 void StreamSession::Stop()
 {
 	mic_active.storeRelaxed(false);
+#if CHIAKI_GUI_ENABLE_RENDER_TEST
+	if(render_test)
+	{
+		if(!connected)
+			return;
+		render_test->stop();
+		connected = false;
+		emit ConnectedChanged();
+		QMetaObject::invokeMethod(this, [this]() { emit SessionQuit(CHIAKI_QUIT_REASON_STOPPED, QString()); }, Qt::QueuedConnection);
+		return;
+	}
+#endif
 	chiaki_session_stop(&session);
 }
 
@@ -925,6 +977,21 @@ void StreamSession::SetLoginPIN(const QString &pin)
 void StreamSession::GoHome()
 {
 	chiaki_session_go_home(&session);
+}
+
+void StreamSession::SetSoundOff(bool off)
+{
+	if(sound_off.exchange(off) != off)
+		emit SoundOffChanged();
+}
+
+void StreamSession::HoldButton(ConsoleButton button, bool down)
+{
+	if(down)
+		keyboard_state.buttons |= static_cast<uint32_t>(button);
+	else
+		keyboard_state.buttons &= ~static_cast<uint32_t>(button);
+	SendFeedbackState();
 }
 
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
@@ -1987,7 +2054,7 @@ void StreamSession::StopSdeckHaptics()
 
 void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 {
-	if(!audio_out || !audio_volume)
+	if(!audio_out || !audio_volume || sound_off)
 		return;
 
 	QByteArray buf((int)(samples_count * audio_out_sample_size), 0);
@@ -2818,6 +2885,9 @@ ChiakiErrorCode StreamSession::ConnectPsnConnection(QString duid, bool ps5)
 		return err;
 	}
 	CHIAKI_LOGI(log, ">> Started session");
+
+	// Waking the console can take longer than the router remembers us. If it fails the first offer is still there.
+	chiaki_holepunch_session_refresh_offer(holepunch_session);
 
 	err = chiaki_holepunch_session_punch_hole(holepunch_session, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL);
 	if (err != CHIAKI_ERR_SUCCESS)

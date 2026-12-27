@@ -8,6 +8,9 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool remotePlayAsk READ remotePlayAsk WRITE setRemotePlayAsk NOTIFY remotePlayAskChanged)
     Q_PROPERTY(bool addSteamShortcutAsk READ addSteamShortcutAsk WRITE setAddSteamShortcutAsk NOTIFY addSteamShortcutAskChanged)
     Q_PROPERTY(bool hideCursor READ hideCursor WRITE setHideCursor NOTIFY hideCursorChanged)
+    Q_PROPERTY(bool bitrateSuggestionEnabled READ bitrateSuggestionEnabled WRITE setBitrateSuggestionEnabled NOTIFY bitrateSuggestionEnabledChanged)
+    Q_PROPERTY(QVariantMap bitrateSuggestion READ bitrateSuggestion NOTIFY bitrateSuggestionChanged)
+    Q_PROPERTY(bool streamButtons READ streamButtons WRITE setStreamButtons NOTIFY streamButtonsChanged)
     Q_PROPERTY(int audioVideoDisabled READ audioVideoDisabled WRITE setAudioVideoDisabled NOTIFY audioVideoDisabledChanged)
     Q_PROPERTY(int resolutionLocalPS4 READ resolutionLocalPS4 WRITE setResolutionLocalPS4 NOTIFY resolutionLocalPS4Changed)
     Q_PROPERTY(int resolutionRemotePS4 READ resolutionRemotePS4 WRITE setResolutionRemotePS4 NOTIFY resolutionRemotePS4Changed)
@@ -19,8 +22,12 @@ class QmlSettings : public QObject
     Q_PROPERTY(bool logSanitize READ logSanitize WRITE setLogSanitize NOTIFY logSanitizeChanged)
     Q_PROPERTY(bool vSyncEnabled READ vSyncEnabled WRITE setVSyncEnabled NOTIFY vSyncEnabledChanged)
     Q_PROPERTY(bool wifiStreamingMode READ wifiStreamingMode WRITE setWifiStreamingMode NOTIFY wifiStreamingModeChanged)
+    // Sharpness of the picture: 0 to 100, or -1 to leave it to each upscaler
+    Q_PROPERTY(int sharpness READ sharpness WRITE setSharpness NOTIFY sharpnessChanged)
     // 0 Competitive, 1 Balanced, 2 Quality, 3 Custom (StreamProfile)
     Q_PROPERTY(int streamProfile READ streamProfile WRITE setStreamProfile NOTIFY streamProfileChanged)
+    // 0 Automatic, 1 On, 2 Off (HdrMode)
+    Q_PROPERTY(int hdrMode READ hdrMode WRITE setHdrMode NOTIFY hdrModeChanged)
     Q_PROPERTY(int rumbleHapticsIntensity READ rumbleHapticsIntensity WRITE setRumbleHapticsIntensity NOTIFY rumbleHapticsIntensityChanged)
 #ifdef CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
     Q_PROPERTY(bool steamDeckHaptics READ steamDeckHaptics WRITE setSteamDeckHaptics NOTIFY steamDeckHapticsChanged)
@@ -212,9 +219,21 @@ public:
     void setVSyncEnabled(bool enabled);
 
     bool wifiStreamingMode() const;
+    int sharpness() const;
+    void setSharpness(int sharpness);
+
     int streamProfile() const;
     void setStreamProfile(int profile);
+
+    int hdrMode() const;
+    void setHdrMode(int mode);
     void setWifiStreamingMode(bool enabled);
+
+    // What the last stream showed about the connection, see BitrateAdvice
+    bool bitrateSuggestionEnabled() const;
+    void setBitrateSuggestionEnabled(bool enabled);
+    QVariantMap bitrateSuggestion() const;
+    Q_INVOKABLE void answerBitrateSuggestion(bool accepted);
 
     int rumbleHapticsIntensity() const;
     void setRumbleHapticsIntensity(int intensity);
@@ -260,6 +279,9 @@ public:
 
     bool hideCursor() const;
     void setHideCursor(bool enabled);
+
+    bool streamButtons() const;
+    void setStreamButtons(bool enabled);
 
     float hapticOverride() const;
     void setHapticOverride(float override);
@@ -630,7 +652,9 @@ signals:
     void logSanitizeChanged();
     void vSyncEnabledChanged();
     void wifiStreamingModeChanged();
+    void sharpnessChanged();
     void streamProfileChanged();
+    void hdrModeChanged();
     void rumbleHapticsIntensityChanged();
     void buttonsByPositionChanged();
     void allowJoystickBackgroundEventsChanged();
@@ -648,6 +672,7 @@ signals:
     void remotePlayAskChanged();
     void addSteamShortcutAskChanged();
     void hideCursorChanged();
+    void streamButtonsChanged();
     void hapticOverrideChanged();
     void audioVideoDisabledChanged();
     void showStreamStatsChanged();
@@ -656,6 +681,8 @@ signals:
     void fpsRemotePS4Changed();
     void fpsLocalPS5Changed();
     void fpsRemotePS5Changed();
+    void bitrateSuggestionEnabledChanged();
+    void bitrateSuggestionChanged();
     void bitrateLocalPS4Changed();
     void bitrateRemotePS4Changed();
     void bitrateLocalPS5Changed();

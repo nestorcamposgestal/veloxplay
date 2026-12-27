@@ -1,5 +1,6 @@
 #include "qmlsettings.h"
 #include "sessionlog.h"
+#include "bitrateadvice.h"
 
 #include <QSet>
 #include <QKeySequence>
@@ -98,6 +99,17 @@ void QmlSettings::setHideCursor(bool enabled)
 {
     settings->SetHideCursor(enabled);
     emit hideCursorChanged();
+}
+
+bool QmlSettings::streamButtons() const
+{
+    return settings->GetStreamButtons();
+}
+
+void QmlSettings::setStreamButtons(bool enabled)
+{
+    settings->SetStreamButtons(enabled);
+    emit streamButtonsChanged();
 }
 
 bool QmlSettings::showStreamStats() const
@@ -253,6 +265,61 @@ void QmlSettings::setWifiStreamingMode(bool enabled)
 {
     settings->SetWifiStreamingMode(enabled);
     emit wifiStreamingModeChanged();
+}
+
+bool QmlSettings::bitrateSuggestionEnabled() const
+{
+    return settings->GetBitrateSuggestionEnabled();
+}
+
+void QmlSettings::setBitrateSuggestionEnabled(bool enabled)
+{
+    settings->SetBitrateSuggestionEnabled(enabled);
+    if (!enabled)
+        settings->SetBitrateAdvice({});
+    emit bitrateSuggestionEnabledChanged();
+    emit bitrateSuggestionChanged();
+}
+
+QVariantMap QmlSettings::bitrateSuggestion() const
+{
+    return BitrateAdvice::Pending(settings);
+}
+
+void QmlSettings::answerBitrateSuggestion(bool accepted)
+{
+    BitrateAdvice::Answer(settings, accepted);
+    emit bitrateLocalPS4Changed();
+    emit bitrateRemotePS4Changed();
+    emit bitrateLocalPS5Changed();
+    emit bitrateRemotePS5Changed();
+    emit bitrateSuggestionChanged();
+}
+
+int QmlSettings::sharpness() const
+{
+    return settings->GetSharpness();
+}
+
+void QmlSettings::setSharpness(int sharpness)
+{
+    if (sharpness == settings->GetSharpness())
+        return;
+    settings->SetSharpness(sharpness);
+    emit sharpnessChanged();
+}
+
+int QmlSettings::hdrMode() const
+{
+    return static_cast<int>(settings->GetHdrMode());
+}
+
+void QmlSettings::setHdrMode(int mode)
+{
+    if (mode < static_cast<int>(HdrMode::Automatic) || mode > static_cast<int>(HdrMode::Off) || mode == hdrMode())
+        return;
+    settings->SetHdrMode(static_cast<HdrMode>(mode));
+    emit hdrModeChanged();
 }
 
 int QmlSettings::streamProfile() const
@@ -700,7 +767,7 @@ int QmlSettings::rendererBackend() const
 void QmlSettings::setRendererBackend(int backend)
 {
     if (backend < static_cast<int>(RenderBackend::Vulkan) ||
-        backend > static_cast<int>(RenderBackend::OpenGL)) {
+        backend > static_cast<int>(RenderBackend::D3D11)) {
         qWarning() << "Ignoring invalid renderer backend value:" << backend;
         return;
     }
@@ -1908,6 +1975,7 @@ void QmlSettings::refreshAllKeys()
     emit remotePlayAskChanged();
     emit addSteamShortcutAskChanged();
     emit hideCursorChanged();
+    emit streamButtonsChanged();
     emit audioVideoDisabledChanged();
     emit resolutionLocalPS4Changed();
     emit resolutionRemotePS4Changed();
@@ -1919,7 +1987,9 @@ void QmlSettings::refreshAllKeys()
     emit logSanitizeChanged();
     emit vSyncEnabledChanged();
     emit wifiStreamingModeChanged();
+    emit sharpnessChanged();
     emit streamProfileChanged();
+    emit hdrModeChanged();
     emit hapticOverrideChanged();
     emit rumbleHapticsIntensityChanged();
     emit buttonsByPositionChanged();
@@ -1949,6 +2019,8 @@ void QmlSettings::refreshAllKeys()
     emit bitrateRemotePS4Changed();
     emit bitrateLocalPS5Changed();
     emit bitrateRemotePS5Changed();
+    emit bitrateSuggestionEnabledChanged();
+    emit bitrateSuggestionChanged();
     emit codecLocalPS5Changed();
     emit codecRemotePS5Changed();
     emit audioBufferSizeChanged();

@@ -90,13 +90,17 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto error_state_cond;
 
+	err = chiaki_connection_stats_init(&stream_connection->connection_stats);
+	if(err != CHIAKI_ERR_SUCCESS)
+		goto error_packet_stats;
+
 	stream_connection->video_receiver = NULL;
 	stream_connection->audio_receiver = NULL;
 	stream_connection->haptics_receiver = NULL;
 
 	err = chiaki_mutex_init(&stream_connection->feedback_sender_mutex, false);
 	if(err != CHIAKI_ERR_SUCCESS)
-		goto error_packet_stats;
+		goto error_connection_stats;
 
 	stream_connection->state = STATE_IDLE;
 	stream_connection->state_finished = false;
@@ -107,6 +111,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 
 	return CHIAKI_ERR_SUCCESS;
 
+error_connection_stats:
+	chiaki_connection_stats_fini(&stream_connection->connection_stats);
 error_packet_stats:
 	chiaki_packet_stats_fini(&stream_connection->packet_stats);
 error_state_cond:
@@ -129,6 +135,7 @@ CHIAKI_EXPORT void chiaki_stream_connection_fini(ChiakiStreamConnection *stream_
 		chiaki_congestion_control_stop(&stream_connection->congestion_control);
 
 	chiaki_packet_stats_fini(&stream_connection->packet_stats);
+	chiaki_connection_stats_fini(&stream_connection->connection_stats);
 
 	chiaki_mutex_fini(&stream_connection->feedback_sender_mutex);
 

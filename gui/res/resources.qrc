@@ -10,15 +10,26 @@
     <file>chiaki.svg</file>
     <file>chiaki_macos.svg</file>
     <file>chiaking_macos.svg</file>
-    <file>console-ps4.svg</file>
-    <file>console-ps5.svg</file>
-    <file>buttons-ps.svg</file>
-    <file>buttons-deck.svg</file>
+    <file>veloxplay.svg</file>
+    <file>buttons-pad.svg</file>
     <file>l1.svg</file>
     <file>r1.svg</file>
     <file>l3.svg</file>
     <file>r3.svg</file>
     <file>options.svg</file>
+    <file>stream/fullscreen.svg</file>
+    <file>stream/fullscreen-exit.svg</file>
+    <file>stream/sound.svg</file>
+    <file>stream/sound-off.svg</file>
+    <file>stream/mic.svg</file>
+    <file>stream/mic-off.svg</file>
+    <file>stream/stats.svg</file>
+    <file>stream/menu.svg</file>
+    <file>stream/disconnect.svg</file>
+    <file>stream/home.svg</file>
+    <file>stream/share.svg</file>
+    <file>stream/options.svg</file>
+    <file>stream/touchpad.svg</file>
     <file>steam_hero.png</file>
     <file>steam_icon.png</file>
     <file>steam_landscape.png</file>
@@ -27,6 +38,10 @@
   </qresource>
   <qresource prefix="/shaders">
     <file alias="FSR.glsl">shaders/FSR.glsl</file>
+    <file alias="MWSR.glsl">shaders/MWSR.glsl</file>
+    <file alias="RCAS.glsl">shaders/RCAS.glsl</file>
+    <file alias="SGSR.glsl">shaders/SGSR.glsl</file>
+    <file alias="VeloxSR.txt">shaders/VeloxSR.txt</file>
     <file alias="FSRCNNX_x2_8-0-4-1.glsl">shaders/FSRCNNX_x2_8-0-4-1.glsl</file>
     <file alias="FSRCNNX_x2_16-0-4-1.glsl">shaders/FSRCNNX_x2_16-0-4-1.glsl</file>
   </qresource>

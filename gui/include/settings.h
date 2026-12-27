@@ -11,6 +11,7 @@
 #include <QList>
 #include <QMap>
 #include <QRect>
+#include <QJsonObject>
 
 enum class ControllerButtonExt
 {
@@ -70,6 +71,16 @@ enum class StreamProfile {
 	Custom
 };
 
+/**
+ * Whether the console is asked for HDR. Automatic leaves it to the stream profile, which only asks
+ * for it if the display has it on.
+ */
+enum class HdrMode {
+	Automatic,
+	On,
+	Off
+};
+
 enum class PlaceboPreset {
 	Fast,
 	Default,
@@ -81,7 +92,8 @@ enum class PlaceboPreset {
 
 enum class RenderBackend {
 	Vulkan,
-	OpenGL
+	OpenGL,
+	D3D11 // Windows only
 };
 
 enum class WindowType {
@@ -107,7 +119,11 @@ enum class PlaceboUpscaler {
 	EwaLanczos4Sharpest,
 	FSR,
 	FSRCNNX8,
-	FSRCNNX16
+	FSRCNNX16,
+	MWSR,
+	SGSR,
+	Automatic, // By graphics card and window size
+	VeloxSR
 };
 
 enum class PlaceboDownscaler {
@@ -274,6 +290,9 @@ class Settings : public QObject
 		bool GetVSyncEnabled() const           { return settings.value("settings/vsync", false).toBool(); }
 		void SetVSyncEnabled(bool enabled)     { settings.setValue("settings/vsync", enabled); }
 
+		// How much the picture is sharpened, from 0 to 100, or -1 to leave it to each upscaler
+		int GetSharpness() const { return qBound(-1, settings.value("settings/sharpness", -1).toInt(), 100); }
+		void SetSharpness(int sharpness) { settings.setValue("settings/sharpness", qBound(-1, sharpness, 100)); }
 		StreamProfile GetStreamProfile() const;
 		void SetStreamProfile(StreamProfile profile);
 		static QString StreamProfileName(StreamProfile profile);
@@ -281,9 +300,12 @@ class Settings : public QObject
 		bool GetEffectiveVSyncEnabled() const;
 		/// Whether vsync may use MAILBOX when the surface has it; Quality keeps plain FIFO
 		bool GetEffectiveMailboxAllowed() const;
-		/// PS5 codec after the stream profile turns HDR on or off; H264 stays H264
+		HdrMode GetHdrMode() const;
+		void SetHdrMode(HdrMode mode);
+		static QString HdrModeName(HdrMode mode);
+		/// PS5 codec after the HDR setting and the stream profile turn HDR on or off; H264 stays H264
 		ChiakiCodec ApplyStreamProfileToCodec(ChiakiCodec codec) const;
-		/// Whether the window's Vulkan surface offers HDR10 (ST 2084): -1 unknown, 0 no, 1 yes
+		/// Whether the display of the window has HDR on: -1 unknown, 0 no, 1 yes
 		static void SetDisplayHdrSupport(int support);
 		static int GetDisplayHdrSupport();
 
@@ -303,6 +325,10 @@ class Settings : public QObject
 
 		bool GetHideCursor() const				{ return settings.value("settings/hide_cursor", true).toBool(); }
 		void SetHideCursor(bool enabled)		{ settings.setValue("settings/hide_cursor", enabled); }
+
+		// Buttons at the sides of the picture when the mouse moves during a stream
+		bool GetStreamButtons() const			{ return settings.value("settings/stream_buttons", true).toBool(); }
+		void SetStreamButtons(bool enabled)	{ settings.setValue("settings/stream_buttons", enabled); }
 
 		RumbleHapticsIntensity GetRumbleHapticsIntensity() const;
 		void SetRumbleHapticsIntensity(RumbleHapticsIntensity intensity);
@@ -371,6 +397,15 @@ class Settings : public QObject
 		void SetBitrateRemotePS4(unsigned int bitrate);
 		void SetBitrateLocalPS5(unsigned int bitrate);
 		void SetBitrateRemotePS5(unsigned int bitrate);
+		/// connection is local_ps4, remote_ps4, local_ps5 or remote_ps5
+		void SetBitrate(const QString &connection, unsigned int bitrate);
+		ChiakiConnectVideoProfile GetVideoProfile(const QString &connection);
+		/// Whether to watch the connection during a stream and then suggest a bitrate
+		bool GetBitrateSuggestionEnabled() const       { return settings.value("settings/bitrate_suggestion", false).toBool(); }
+		void SetBitrateSuggestionEnabled(bool enabled) { settings.setValue("settings/bitrate_suggestion", enabled); }
+		/// Notes of BitrateAdvice
+		QJsonObject GetBitrateAdvice() const;
+		void SetBitrateAdvice(const QJsonObject &notes);
 
 		ChiakiCodec GetCodecPS4() const;
 		ChiakiCodec GetCodecLocalPS5() const;
@@ -419,6 +454,8 @@ class Settings : public QObject
 		// crashed inside the Vulkan driver or a Vulkan layer can be told apart on the next one
 		bool GetVulkanStartupPending() const { return settings.value("settings/vulkan_startup_pending", false).toBool(); }
 		void SetVulkanStartupPending(bool pending) { settings.setValue("settings/vulkan_startup_pending", pending); }
+		bool GetD3D11StartupPending() const { return settings.value("settings/d3d11_startup_pending", false).toBool(); }
+		void SetD3D11StartupPending(bool pending) { settings.setValue("settings/d3d11_startup_pending", pending); }
 		void Sync();
 
 		float GetZoomFactor() const;
