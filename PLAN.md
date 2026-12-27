@@ -6,7 +6,7 @@ Análisis completo: documento «Análisis de chiaki-ng: latencia, reescalado e i
 
 ## Cómo se trabaja
 
-- `main` sigue igual que upstream (`chiaki-ng/chiaki-ng`, remoto `upstream`); todo el trabajo va en ramas propias. Para actualizar: `git fetch upstream main` y avanzar `main`.
+- `main` es VeloxPlay desde finales de diciembre de 2026 (decisión de Néstor); antes era una copia de upstream. El trabajo va en ramas propias y entra en `main` con pull requests. Para traer lo nuevo de upstream (`chiaki-ng/chiaki-ng`, remoto `upstream`): `git fetch upstream main` y, en una rama, `git merge upstream/main`.
 - Desarrollo en la nube; GitHub compila el `.exe` con `.github/workflows/build-windows-x86.yml`.
 - Néstor prueba el `.exe` en su PC personal con su PS5 y devuelve logs. Cada vuelta = cambio → compilación en GitHub → prueba → corrección.
 - Los cambios se pueden comprobar antes en la nube, con Wine y un vídeo en lugar de la consola: `scripts/dev/README.md`. No vale para medir latencia.
